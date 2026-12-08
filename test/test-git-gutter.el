@@ -110,11 +110,52 @@ bar
                 (git-gutter:diff-content))))
     (should (string= got "@@-1,1+1,1@@\nfoo\nbar"))))
 
+(defmacro git-gutter-test:with-shown-buffer (&rest body)
+  "Run BODY in a new buffer shown in the selected window."
+  (declare (indent 0))
+  `(let ((old-buf (window-buffer)))
+     (with-temp-buffer
+       (unwind-protect
+           (progn
+             (set-window-buffer nil (current-buffer))
+             ,@body)
+         (set-window-buffer nil old-buf)))))
+
 (ert-deftest git-gutter:set-window-margin ()
   "Should change window margin"
-  (git-gutter:set-window-margin 4)
-  (let ((got (car (window-margins))))
-    (should (= got 4))))
+  (git-gutter-test:with-shown-buffer
+    (git-gutter:set-window-margin 4)
+    (should (= (car (window-margins)) 4))
+    (should (= left-margin-width 4))))
+
+(ert-deftest git-gutter:set-window-margin-widen-only ()
+  "A margin wider than the signs is left alone, also when released."
+  (git-gutter-test:with-shown-buffer
+    (setq left-margin-width 1)
+    (set-window-margins nil 4)
+    (git-gutter:set-window-margin 1)
+    (should (= (car (window-margins)) 4))
+    (should (= left-margin-width 1))
+    (git-gutter:set-window-margin 0)
+    (should (= (car (window-margins)) 4))
+    (should (= left-margin-width 1))))
+
+(ert-deftest git-gutter:set-window-margin-release ()
+  "Releasing sets back only the margins git-gutter widened."
+  (git-gutter-test:with-shown-buffer
+    (git-gutter:set-window-margin 1)
+    (git-gutter:set-window-margin 2)
+    (should (equal (car (window-margins)) 2))
+    (git-gutter:set-window-margin 0)
+    (should (memq (car (window-margins)) '(nil 0)))
+    (should (= left-margin-width 0))
+    ;; Another package widened the margin after git-gutter.
+    (git-gutter:set-window-margin 1)
+    (set-window-margins nil 4)
+    (setq left-margin-width 3)
+    (git-gutter:set-window-margin 0)
+    (should (= (car (window-margins)) 4))
+    (should (= left-margin-width 3))))
 
 (ert-deftest git-gutter-mode-success ()
   "Case git-gutter-mode enabled"

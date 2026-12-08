@@ -361,10 +361,64 @@ Argument TEST is the case before BODY execution."
 (defsubst git-gutter:window-margin ()
   (or git-gutter:window-width (git-gutter:longest-sign-width)))
 
+(defvar-local git-gutter--margin nil
+  "The buffer's `left-margin-width' widened by git-gutter, as (OLD . NEW).
+OLD is the width before git-gutter widened it, NEW the width git-gutter
+set.  nil if git-gutter did not widen it.")
+
+(defun git-gutter--widen-margin (width)
+  "Widen the left margin of the buffer and its windows to WIDTH columns.
+Leave a margin that is WIDTH columns or wider alone: another package,
+for example one that centers the text, may have widened it.  Remember
+what was widened, for `git-gutter--release-margin'.
+
+A window takes the buffer's `left-margin-width' only when the buffer is
+put in it, so also widen the windows that already show the buffer.  The
+window parameter `git-gutter--margin' holds (BUFFER OLD NEW)."
+  (when (< (or left-margin-width 0) width)
+    (setq git-gutter--margin (cons (if git-gutter--margin
+                                       (car git-gutter--margin)
+                                     left-margin-width)
+                                   width))
+    (setq left-margin-width width))
+  (dolist (win (get-buffer-window-list nil nil t))
+    (let ((margins (window-margins win)))
+      (when (< (or (car margins) 0) width)
+        (let ((param (window-parameter win 'git-gutter--margin)))
+          (set-window-parameter
+           win 'git-gutter--margin
+           (list (current-buffer)
+                 ;; Keep the width from before the first widening.
+                 (if (and (eq (car param) (current-buffer))
+                          (eql (car margins) (nth 2 param)))
+                     (nth 1 param)
+                   (car margins))
+                 width)))
+        (set-window-margins win width (cdr margins))))))
+
+(defun git-gutter--release-margin ()
+  "Undo what `git-gutter--widen-margin' widened.
+Set a margin back only if it still has the width git-gutter set;
+otherwise another package changed it since, and it is left alone."
+  (when git-gutter--margin
+    (when (eql left-margin-width (cdr git-gutter--margin))
+      (setq left-margin-width (car git-gutter--margin)))
+    (setq git-gutter--margin nil))
+  (dolist (win (get-buffer-window-list nil nil t))
+    (let ((param (window-parameter win 'git-gutter--margin)))
+      (when (eq (car param) (current-buffer))
+        (set-window-parameter win 'git-gutter--margin nil)
+        (let ((margins (window-margins win)))
+          (when (eql (car margins) (nth 2 param))
+            (set-window-margins win (nth 1 param) (cdr margins))))))))
+
 (defun git-gutter:set-window-margin (width)
-  (when (>= width 0)
-    (let ((curwin (get-buffer-window)))
-      (set-window-margins curwin width (cdr (window-margins curwin))))))
+  "Make the left margin at least WIDTH columns wide, or release it.
+With WIDTH above 0, widen the left margin of the buffer and of every
+window showing it to WIDTH columns, unless it is wider already.  With
+WIDTH 0, set back the margins that git-gutter widened."
+  (cond ((> width 0) (git-gutter--widen-margin width))
+        ((= width 0) (git-gutter--release-margin))))
 
 (defsubst git-gutter:revision-set-p ()
   (and git-gutter:start-revision (not (string= git-gutter:start-revision ""))))
@@ -961,7 +1015,8 @@ bindings (OPERATION)."
                  #'git-gutter:window-buffer-change-function t)
     (remove-hook 'window-selection-change-functions
                  #'git-gutter:window-selection-change-function t)
-    (git-gutter:clear-gutter)))
+    (git-gutter:clear-gutter)
+    (git-gutter--release-margin)))
 
 (defun git-gutter--visited-file-name-change ()
   "Turn `git-gutter-mode' off and on again for the new file name.

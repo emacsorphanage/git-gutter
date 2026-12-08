@@ -11,6 +11,20 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+### Fixed
+
+- git-gutter set the window's left margin to exactly the width of the
+  signs on every update, so it narrowed a margin that another package
+  (for example one that centers the text) had widened; that package then
+  widened it again, and the text area changed width after every burst of
+  typing. git-gutter now only widens the left margin when it is narrower
+  than the signs, and widens the buffer's `left-margin-width` too. It
+  does this in every window showing the buffer, where before it changed
+  only one window (or the selected window when no window showed the
+  buffer). When the gutter is hidden or the mode is turned off, it sets
+  back only the margins it widened, and only if they still have the
+  width it set.
+
 ## [0.94.6] - 2026-10-21
 
 ### Fixed

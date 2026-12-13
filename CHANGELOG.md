@@ -29,6 +29,13 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 - With an active region, the hunk popup and `git-gutter-hunk-appear-mode`
   show all hunks that overlap the region, one after another, with the
   commits of all of them; the overlay appears after the region.
+- `git-gutter:pin-hunk` pins the hunk at point, or the hunks of the
+  region together; on a pinned hunk, it unpins it. A pinned hunk shows its diff
+  below it, as `git-gutter-hunk-appear-mode` shows it, also when point
+  leaves it or the window scrolls. A pin follows its hunk through edits
+  and updates, and disappears with it. `git-gutter:reveal-all-hunks`
+  shows the diff below every hunk, pinning each hunk not pinned yet on
+  its own, and `git-gutter:unpin-all-hunks` unpins them all.
 
 ### Changed
 

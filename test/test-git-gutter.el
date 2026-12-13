@@ -1858,6 +1858,106 @@ after the region and after those hunks."
       (git-gutter--hunk-appear-post-command)
       (should (equal (git-gutter-test:hunk-appear-state) '(9 "A\n"))))))
 
+(defun git-gutter-test:pins ()
+  "(LINE TEXT) of each pin overlay, sorted by line."
+  (sort (mapcar (lambda (pin)
+                  (let ((ov (git-gutter--pin-overlay pin)))
+                    (list (line-number-at-pos (overlay-start ov))
+                          (substring-no-properties (overlay-get ov 'after-string)))))
+                git-gutter--pins)
+        (lambda (a b) (< (car a) (car b)))))
+
+(defmacro git-gutter-test:with-pins (&rest body)
+  "Run BODY in a buffer with lines 1..10 and three hunks with real contents.
+Lines 2-3 are modified, line 5 deleted after it, line 8 added."
+  (declare (indent 0))
+  `(git-gutter-test:with-lines
+     (set-window-buffer nil (current-buffer))
+     (setq-local git-gutter:diffinfos
+                 (list (git-gutter-test:content-hunk 'modified 2 3 "@@ -2,2 +2,2 @@\n-x\n+2")
+                       (git-gutter-test:content-hunk 'deleted 5 5 "@@ -6 +5,0 @@\n-y")
+                       (git-gutter-test:content-hunk 'added 8 8 "@@ -8,0 +8 @@\n+8")))
+     (let ((transient-mark-mode t))
+       ,@body)))
+
+(ert-deftest git-gutter:pin-hunk ()
+  "A pinned hunk stays below it when point leaves; toggling unpins it."
+  (git-gutter-test:with-pins
+    (git-gutter-test:goto-line 3)
+    (git-gutter:pin-hunk)
+    (should (equal (git-gutter-test:pins) '((4 "@@ -2,2 +2,2 @@\n-x\n+2\n"))))
+    (git-gutter-test:goto-line 10)
+    (should (equal (git-gutter-test:pins) '((4 "@@ -2,2 +2,2 @@\n-x\n+2\n"))))
+    (git-gutter-test:goto-line 2)
+    (git-gutter:pin-hunk)
+    (should-not git-gutter--pins)
+    (should-not (overlays-in (point-min) (point-max)))))
+
+(ert-deftest git-gutter:pin-region ()
+  "The hunks of the region are pinned together; toggling on any of them
+unpins them all."
+  (git-gutter-test:with-pins
+    (git-gutter-test:select-lines 2 6)
+    (git-gutter:pin-hunk)
+    (should-not (use-region-p))
+    (should (equal (git-gutter-test:pins)
+                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n"))))
+    (git-gutter-test:goto-line 5)
+    (git-gutter:pin-hunk)
+    (should-not git-gutter--pins)))
+
+(ert-deftest git-gutter:reveal-all-hunks ()
+  "Pin every hunk not pinned yet on its own, keep the pins that exist, and
+unpin them all."
+  (git-gutter-test:with-pins
+    ;; The hunks of lines 2-3 and 5 together.
+    (git-gutter-test:select-lines 2 6)
+    (git-gutter:pin-hunk)
+    (git-gutter:reveal-all-hunks)
+    (should (equal (git-gutter-test:pins)
+                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n")
+                     (9 "@@ -8,0 +8 @@\n+8\n"))))
+    ;; Again: nothing changes.
+    (git-gutter:reveal-all-hunks)
+    (should (= (length git-gutter--pins) 2))
+    (git-gutter:unpin-all-hunks)
+    (should-not git-gutter--pins)
+    (should-not (overlays-in (point-min) (point-max)))))
+
+(ert-deftest git-gutter:pin-follows-hunk ()
+  "After an update, a pin follows its hunk: moved, or edited inside; it
+disappears with its hunk."
+  (git-gutter-test:with-pins
+    (git-gutter-test:goto-line 8)
+    (git-gutter:pin-hunk)
+    ;; Lines above were added: the same hunk two lines down.
+    (git-gutter:update-diffinfo
+     (list (git-gutter-test:content-hunk 'added 10 10 "@@ -8,0 +10 @@\n+8")))
+    (should (equal (git-gutter-test:pins) '((11 "@@ -8,0 +10 @@\n+8\n"))))
+    ;; The hunk was edited: other changed lines, the same place.
+    (git-gutter:update-diffinfo
+     (list (git-gutter-test:content-hunk 'added 10 10 "@@ -8,0 +10 @@\n+8!")))
+    (should (equal (git-gutter-test:pins) '((11 "@@ -8,0 +10 @@\n+8!\n"))))
+    ;; The hunk is gone.
+    (git-gutter:update-diffinfo nil)
+    (should-not git-gutter--pins)
+    (should-not (overlays-in (point-min) (point-max)))))
+
+(ert-deftest git-gutter:pin-hunk-appear ()
+  "`git-gutter-hunk-appear-mode' does not show a pinned hunk again."
+  (git-gutter-test:with-pins
+    (let ((git-gutter:hunk-appear-delay 0))
+      (git-gutter-hunk-appear-mode 1)
+      (git-gutter-test:goto-line 2)
+      (git-gutter--hunk-appear-post-command)
+      (should git-gutter--hunk-appear-overlay)
+      (git-gutter:pin-hunk)
+      (should-not git-gutter--hunk-appear-overlay)
+      (should (= (length (overlays-in (point-min) (point-max))) 1))
+      (git-gutter:pin-hunk)
+      (should git-gutter--hunk-appear-overlay)
+      (git-gutter-hunk-appear-mode -1))))
+
 (ert-deftest git-gutter:hunk-appear-delay ()
   "With a delay, the idle timer shows the hunk."
   (git-gutter-test:with-hunk-appear

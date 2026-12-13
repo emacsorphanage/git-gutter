@@ -167,6 +167,19 @@ active region, it shows all hunks that overlap the region, one after
 another, after the region.
 `global-git-gutter-hunk-appear-mode` turns it on in every file buffer.
 
+#### `git-gutter:pin-hunk`
+
+Pin the hunk at point; on a pinned hunk, unpin it. A pinned hunk shows
+its diff below it, as `git-gutter-hunk-appear-mode` does, also when
+point leaves it or the window scrolls: you can read a long hunk, or keep
+the hunks you are reviewing in view. With an active region, the hunks of
+the region are pinned together, in one view. A pin follows its hunk
+through edits and updates, and disappears with it.
+
+`git-gutter:reveal-all-hunks` shows the diff below every hunk of the
+buffer: it pins each hunk that is not pinned yet on its own, and keeps
+the pins that exist. `git-gutter:unpin-all-hunks` unpins them all.
+
 #### `git-gutter:stage-hunk`
 
 Stage current hunk. You can use this command like `git add -p`.

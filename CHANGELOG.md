@@ -11,6 +11,18 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+### Added
+
+- While a start revision is set, the hunk popup shows the revision's
+  short hash, subject, author and date in its header line, and the
+  inline view (`git-gutter:popup-hunk-inline-at-point`,
+  `git-gutter-hunk-appear-mode`) shows them above the hunk. The new
+  option `git-gutter:hunk-header` composes the text, from a format
+  (default `"%h %s (%a, %d)"`) or a function; nil shows nothing.
+  `git-gutter:hunk-header-date-format` formats the date, and the face
+  `git-gutter:hunk-header` the line in the inline view. git and jj are
+  supported.
+
 ## [0.95.0] - 2026-12-13
 
 ### Added

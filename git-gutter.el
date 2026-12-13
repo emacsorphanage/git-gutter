@@ -32,6 +32,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'format-spec)
 
 (defgroup git-gutter nil
   "Port GitGutter"
@@ -166,6 +167,11 @@ Staged signs are shown only for git, and only when
   '((t (:foreground "cyan" :weight bold :inherit default)))
   "Face of staged")
 
+(defface git-gutter:hunk-header
+  '((t (:inherit diff-file-header)))
+  "Face of the line above a hunk shown in the buffer.
+See `git-gutter:hunk-header'.")
+
 (defcustom git-gutter:disabled-modes nil
   "A list of modes which `global-git-gutter-mode' should be disabled."
   :type '(repeat symbol)
@@ -223,6 +229,36 @@ you edit.  A new value takes effect at once, also when set with
 If nil, the popup buffer keeps the last hunk it showed.  Either way its
 window stays open.  See `git-gutter:popup-hunk'."
   :type 'boolean
+  :group 'git-gutter)
+
+(defcustom git-gutter:hunk-header "%h %s (%a, %d)"
+  "What a hunk shows about `git-gutter:start-revision', or nil.
+The popup buffer of `git-gutter:popup-hunk' shows it in its header
+line; `git-gutter:popup-hunk-inline-at-point' and
+`git-gutter-hunk-appear-mode' show it above the hunk.  Nothing is shown
+when no start revision is set, or with a backend other than git and jj.
+
+A string is a format with these %-sequences:
+  %r  the start revision, as set
+  %H  the commit hash
+  %h  the short commit hash
+  %s  the first line of the commit message
+  %a  the author's name
+  %e  the author's e-mail address
+  %d  the author date, formatted with `git-gutter:hunk-header-date-format'
+  %%  a %
+
+A function is called with a plist with the keys :revision, :hash,
+:short-hash, :subject, :author, :email and :date (a Lisp time value),
+and returns the string, or nil."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Format")
+                 (function :tag "Function"))
+  :group 'git-gutter)
+
+(defcustom git-gutter:hunk-header-date-format "%Y-%m-%d"
+  "Format of %d in `git-gutter:hunk-header', for `format-time-string'."
+  :type 'string
   :group 'git-gutter)
 
 (defcustom git-gutter:hunk-appear-delay 0
@@ -1330,6 +1366,68 @@ line after it."
       (goto-char start)
       (push-mark end nil t))))
 
+(defvar-local git-gutter--revision-info nil
+  "Cons (REVISION . INFO) for `git-gutter:hunk-header', or nil.
+INFO is the plist that `git-gutter--read-revision-info' returned for
+REVISION, the start revision.  Every full update clears it.")
+
+(defun git-gutter--read-revision-info (revision)
+  "The plist of `git-gutter:hunk-header' for REVISION, or nil.
+Only git and jj are supported."
+  (let* ((vcs git-gutter:vcs-type)      ; buffer-local: read it here
+         (output
+          (with-temp-buffer
+            (when (zerop
+                   (cl-case vcs
+                     (git (git-gutter:execute-command
+                           "git" t "--no-pager" "-c" "log.showSignature=false"
+                           "log" "-1" "--no-color"
+                           "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%at"
+                           revision "--"))
+                     (jj (git-gutter:execute-command
+                          "jj" t "--ignore-working-copy" "log" "--no-graph"
+                          "--limit" "1" "-r" revision "-T"
+                          (concat "commit_id ++ \"\\0\" ++ commit_id.short()"
+                                  " ++ \"\\0\" ++ description.first_line()"
+                                  " ++ \"\\0\" ++ author.name()"
+                                  " ++ \"\\0\" ++ author.email()"
+                                  " ++ \"\\0\" ++ author.timestamp().format(\"%s\")")))
+                     (t 1)))
+              (buffer-string)))))
+    (when output
+      (let ((fields (split-string output "\0")))
+        (when (= (length fields) 6)
+          ;; `string-to-number' ignores the newline after the time.
+          (cl-destructuring-bind (hash short-hash subject author email time) fields
+            (list :revision revision :hash hash :short-hash short-hash
+                  :subject subject :author author :email email
+                  :date (seconds-to-time (string-to-number time)))))))))
+
+(defun git-gutter--hunk-header ()
+  "The text of `git-gutter:hunk-header' for the current buffer, or nil."
+  (when (and git-gutter:hunk-header (git-gutter:revision-set-p))
+    (unless (equal (car git-gutter--revision-info) git-gutter:start-revision)
+      (setq git-gutter--revision-info
+            (cons git-gutter:start-revision
+                  (git-gutter--read-revision-info git-gutter:start-revision))))
+    (let ((info (cdr git-gutter--revision-info)))
+      (when info
+        ;; An error in the user's format or function must not break the
+        ;; command, nor remove a function from `post-command-hook'.
+        (with-demoted-errors "git-gutter:hunk-header: %S"
+          (if (functionp git-gutter:hunk-header)
+              (funcall git-gutter:hunk-header info)
+            (format-spec
+             git-gutter:hunk-header
+             `((?r . ,(plist-get info :revision))
+               (?H . ,(plist-get info :hash))
+               (?h . ,(plist-get info :short-hash))
+               (?s . ,(plist-get info :subject))
+               (?a . ,(plist-get info :author))
+               (?e . ,(plist-get info :email))
+               (?d . ,(format-time-string git-gutter:hunk-header-date-format
+                                          (plist-get info :date)))))))))))
+
 (defvar git-gutter--popup-source nil
   "The buffer whose hunk the popup buffer shows.")
 (defvar git-gutter--popup-content nil
@@ -1341,7 +1439,8 @@ is on another line.")
 
 (defun git-gutter:update-popuped-buffer (diffinfo)
   (let ((coding buffer-file-coding-system)
-        (source (current-buffer)))
+        (source (current-buffer))
+        (header (git-gutter--hunk-header)))
     (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
       (setq buffer-file-coding-system (coding-system-base coding))
       (view-mode -1)
@@ -1351,17 +1450,21 @@ is on another line.")
       (insert "\n")
       (goto-char (point-min))
       (diff-mode)
+      (when header
+        ;; A %-sequence in `header-line-format' is a mode line construct.
+        (setq header-line-format (replace-regexp-in-string "%" "%%" header t t)))
       (view-mode +1)
       (setq git-gutter--popup-source source
             git-gutter--popup-content (git-gutter-hunk-content diffinfo))
       (current-buffer))))
 
 (defun git-gutter--clear-popup-buffer ()
-  "Erase the popup buffer, if it shows a hunk."
+  "Erase the popup buffer and its header line, if it shows a hunk."
   (when git-gutter--popup-content
     (with-current-buffer git-gutter:popup-buffer
       (let ((inhibit-read-only t))
-        (erase-buffer)))
+        (erase-buffer))
+      (setq header-line-format nil))
     (setq git-gutter--popup-content nil)))
 
 (defun git-gutter--popup-follow ()
@@ -1402,13 +1505,17 @@ moves onto another hunk, the popup buffer shows that hunk."
     (add-hook 'post-command-hook #'git-gutter--popup-follow)))
 
 (defun git-gutter--inline-hunk-string (diffinfo)
-  "The hunk DIFFINFO as a string, with the faces of `diff-mode'."
-  (with-temp-buffer
-    (insert (git-gutter-hunk-content diffinfo) "\n")
-    (diff-mode)
-    ;; Force-fontify the invisible temp buffer
-    (font-lock-ensure)
-    (buffer-string)))
+  "The hunk DIFFINFO as a string, with the faces of `diff-mode'.
+The line of `git-gutter:hunk-header' comes first, if there is one."
+  (let ((header (git-gutter--hunk-header)))
+    (with-temp-buffer
+      (insert (git-gutter-hunk-content diffinfo) "\n")
+      (diff-mode)
+      ;; Force-fontify the invisible temp buffer
+      (font-lock-ensure)
+      (concat (and header (propertize (concat header "\n")
+                                      'face 'git-gutter:hunk-header))
+              (buffer-string)))))
 
 (defun git-gutter:popup-hunk-inline-at-point ()
   "Show hunk by temporarily expanding it at point"
@@ -1420,7 +1527,7 @@ moves onto another hunk, the popup buffer shows that hunk."
 (defvar-local git-gutter--hunk-appear-overlay nil
   "The overlay that shows a hunk in `git-gutter-hunk-appear-mode', or nil.")
 (defvar-local git-gutter--hunk-appear-shown nil
-  "Cons (START-LINE . CONTENT) of the hunk the overlay shows, or nil.")
+  "List (START-LINE CONTENT HEADER) of the hunk the overlay shows, or nil.")
 (defvar-local git-gutter--hunk-appear-line nil
   "Start of the line of point after the previous command, or nil.
 `git-gutter--hunk-appear-post-command' looks for the hunk at point only
@@ -1429,7 +1536,8 @@ when point is on another line.")
   "Idle timer that shows the hunk at point, or nil.")
 
 (defun git-gutter--hunk-appear-key (hunk)
-  (cons (git-gutter-hunk-start-line hunk) (git-gutter-hunk-content hunk)))
+  (list (git-gutter-hunk-start-line hunk) (git-gutter-hunk-content hunk)
+        (git-gutter--hunk-header)))
 
 (defun git-gutter--hunk-appear-hide ()
   "Delete the overlay that shows a hunk in the current buffer."
@@ -1591,6 +1699,8 @@ disappears when point leaves it or the buffer is edited."
   ;; The index or the commit may have changed since live update last read
   ;; the original version.
   (git-gutter:clear-live-update-cache)
+  ;; A revision such as HEAD~1 may name another commit now.
+  (setq git-gutter--revision-info nil)
   ;; Draw every sign again: a `wrap-prefix' that a sign overlay copied
   ;; may have changed without an edit.
   (git-gutter--set-edited t)

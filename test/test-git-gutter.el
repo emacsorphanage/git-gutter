@@ -1788,4 +1788,100 @@ BODY starts with point on line 1."
     (should-not (overlays-in (point-min) (point-max)))
     (should-not (memq #'git-gutter--hunk-appear-post-command post-command-hook))))
 
+;; `git-gutter:hunk-header' describes the start revision.
+
+(defun git-gutter-test:expected-header (rev)
+  "The default header of REV, from git itself."
+  (format "%s init (test, %s)"
+          (string-trim (git-gutter-test:git "rev-parse" "--short" rev))
+          (format-time-string "%Y-%m-%d")))
+
+(ert-deftest git-gutter:hunk-header-git ()
+  "The header shows the start revision, and nothing without one."
+  (git-gutter-test:with-file-in-repo
+    (should-not (git-gutter--hunk-header))
+    (setq git-gutter:start-revision "HEAD")
+    (should (equal (git-gutter--hunk-header)
+                   (git-gutter-test:expected-header "HEAD")))
+    (let ((git-gutter:hunk-header "%r %e %H %%"))
+      (should (equal (git-gutter--hunk-header)
+                     (format "HEAD test@example.com %s %%"
+                             (string-trim (git-gutter-test:git "rev-parse" "HEAD"))))))
+    (let ((git-gutter:hunk-header nil))
+      (should-not (git-gutter--hunk-header)))))
+
+(ert-deftest git-gutter:hunk-header-function ()
+  "A function composes the header from the plist."
+  (git-gutter-test:with-file-in-repo
+    (setq git-gutter:start-revision "HEAD")
+    (let ((git-gutter:hunk-header
+           (lambda (info)
+             (concat (plist-get info :subject) " by "
+                     (plist-get info :author) " "
+                     (format-time-string "%Y" (plist-get info :date))))))
+      (should (equal (git-gutter--hunk-header)
+                     (concat "init by test " (format-time-string "%Y")))))))
+
+(ert-deftest git-gutter:hunk-header-errors ()
+  "An invalid format or revision shows no header and signals no error."
+  (git-gutter-test:with-file-in-repo
+    (setq git-gutter:start-revision "HEAD")
+    (let ((git-gutter:hunk-header "%z")
+          (inhibit-message t))
+      (should-not (git-gutter--hunk-header)))
+    (setq git-gutter:start-revision "no-such-revision")
+    (should-not (git-gutter--hunk-header))))
+
+(ert-deftest git-gutter:hunk-header-shown ()
+  "The popup shows the header in its header line, the inline view above the hunk."
+  (git-gutter-test:with-file-in-repo
+    (setq git-gutter:start-revision "HEAD")
+    (let ((hunk (git-gutter-test:content-hunk 'modified 1 1 "@@ -1 +1 @@\n-1\n+one"))
+          (expected (git-gutter-test:expected-header "HEAD")))
+      (unwind-protect
+          (progn
+            (git-gutter:update-popuped-buffer hunk)
+            (with-current-buffer git-gutter:popup-buffer
+              (should (equal header-line-format expected))
+              (should (equal (buffer-string) "@@ -1 +1 @@\n-1\n+one\n"))))
+        (kill-buffer git-gutter:popup-buffer))
+      (let ((text (git-gutter--inline-hunk-string hunk)))
+        (should (equal (substring-no-properties text)
+                       (concat expected "\n@@ -1 +1 @@\n-1\n+one\n")))
+        (should (eq (get-text-property 0 'face text) 'git-gutter:hunk-header))))))
+
+(ert-deftest git-gutter:hunk-header-cache ()
+  "The header is read once, and again after a full update."
+  (git-gutter-test:with-file-in-repo
+    (setq git-gutter:start-revision "HEAD")
+    (let ((reads 0))
+      (cl-letf* ((orig (symbol-function 'git-gutter--read-revision-info))
+                 ((symbol-function 'git-gutter--read-revision-info)
+                  (lambda (rev) (cl-incf reads) (funcall orig rev))))
+        (git-gutter--hunk-header)
+        (git-gutter--hunk-header)
+        (should (= reads 1))
+        (git-gutter)
+        (git-gutter--hunk-header)
+        (should (= reads 2))
+        (with-timeout (10 (error "git-gutter did not finish"))
+          (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
+            (accept-process-output nil 0.1)))))))
+
+(ert-deftest git-gutter:hunk-header-jj ()
+  "jj gives the same fields as git."
+  (git-gutter-test:require-jj)
+  (git-gutter-test:with-jj-repo
+    (git-gutter-test:write-lines "f.txt" '("1"))
+    (git-gutter-test:jj "commit" "-m" "init")
+    (with-temp-buffer
+      (setq-local git-gutter:vcs-type 'jj)
+      (setq git-gutter:start-revision "@-")
+      (setq-local git-gutter:hunk-header "%h|%s|%a|%e|%d")
+      (should (equal (git-gutter--hunk-header)
+                     (format "%s|init|test|test@example.com|%s"
+                             (git-gutter-test:jj "log" "--no-graph" "-r" "@-"
+                                                 "-T" "commit_id.short()")
+                             (format-time-string "%Y-%m-%d")))))))
+
 ;;; test-git-gutter.el end here

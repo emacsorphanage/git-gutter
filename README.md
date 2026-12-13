@@ -222,6 +222,37 @@ for any file in the current directory:
 ((prog-mode . ((git-gutter:start-revision . "my-branch"))))
 ```
 
+### Show the start revision with a hunk
+
+While a start revision is set, the popup of `git-gutter:popup-hunk`
+shows the revision in its header line, and the inline view
+(`git-gutter:popup-hunk-inline-at-point`, `git-gutter-hunk-appear-mode`)
+shows it above the hunk. `git-gutter:hunk-header` composes the text from
+a format, nil shows nothing:
+
+``` lisp
+;; Default: short hash, subject, author and date
+(custom-set-variables
+ '(git-gutter:hunk-header "%h %s (%a, %d)")
+ '(git-gutter:hunk-header-date-format "%Y-%m-%d"))
+```
+
+The format has `%r` (the start revision, as set), `%H` (commit hash),
+`%h` (short hash), `%s` (first line of the commit message), `%a`
+(author), `%e` (author's e-mail address), `%d` (author date) and `%%`.
+`git-gutter:hunk-header` can also be a function, called with a plist with
+the keys `:revision`, `:hash`, `:short-hash`, `:subject`, `:author`,
+`:email` and `:date` (a Lisp time value), which returns the string:
+
+``` lisp
+(setq git-gutter:hunk-header
+      (lambda (info)
+        (format "%s by %s" (plist-get info :subject) (plist-get info :author))))
+```
+
+The line above the hunk in the inline view has the face
+`git-gutter:hunk-header`. git and jj are supported.
+
 ## Customize
 
 ### Live updating

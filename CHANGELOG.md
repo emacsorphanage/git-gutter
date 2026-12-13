@@ -11,6 +11,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-13
+
 ### Added
 
 - While a start revision is set, a hunk lists the commits that made it:
@@ -18,7 +20,7 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   removed the lines it deletes, newest first, one line each, and "Not
   committed yet" for changes not committed. The hunk popup shows the
   lines before the hunk, the inline view (`git-gutter:reveal-hunk`,
-  `git-gutter-reveal-mode`) above it. git finds the commits with
+  `git-gutter-reveal-mode`) above the diff. git finds the commits with
   `git blame` and `git blame --reverse`, without blocking Emacs; until it
   answers, the line is "…". The new option `git-gutter:hunk-header`
   composes each line, from a format (default `"%h %s (%a, %d)"`) or a
@@ -325,7 +327,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `when-let`, obsolete since Emacs 31.1
   ([#236](https://github.com/emacsorphanage/git-gutter/pull/236)).
 
-[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.95.0...HEAD
+[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.96.0...HEAD
+[0.96.0]: https://github.com/alberti42/fork-git-gutter/compare/0.95.0...0.96.0
 [0.95.0]: https://github.com/alberti42/fork-git-gutter/compare/0.94.6...0.95.0
 [0.94.6]: https://github.com/alberti42/fork-git-gutter/compare/0.94.5...0.94.6
 [0.94.5]: https://github.com/alberti42/fork-git-gutter/compare/0.94.4...0.94.5

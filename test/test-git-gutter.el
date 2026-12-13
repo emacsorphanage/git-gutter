@@ -1782,23 +1782,36 @@ BODY starts with point on line 1."
                                                    (string-match "TWO" text)))))))
 
 (ert-deftest git-gutter:hunk-appear-follows-point ()
-  "The hunk appears at its first line while point is in it."
+  "The hunk appears after its last line while point is in it."
   (git-gutter-test:with-hunk-appear
     (git-gutter--hunk-appear-post-command)
     (should-not (git-gutter-test:hunk-appear-state))
     (git-gutter-test:hunk-appear-move 3)
-    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))
+    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
     (let ((ov git-gutter--hunk-appear-overlay))
       (git-gutter-test:hunk-appear-move 2)
       (should (eq git-gutter--hunk-appear-overlay ov)))
     (git-gutter-test:hunk-appear-move 5)
-    (should (equal (git-gutter-test:hunk-appear-state) '(5 "B\n")))
+    (should (equal (git-gutter-test:hunk-appear-state) '(6 "B\n")))
     ;; Same content, another hunk: the overlay moves.
     (git-gutter-test:hunk-appear-move 8)
-    (should (equal (git-gutter-test:hunk-appear-state) '(8 "A\n")))
+    (should (equal (git-gutter-test:hunk-appear-state) '(9 "A\n")))
     (git-gutter-test:hunk-appear-move 10)
     (should-not (git-gutter-test:hunk-appear-state))
     (should-not (overlays-in (point-min) (point-max)))))
+
+(ert-deftest git-gutter:hunk-appear-end-of-file ()
+  "After a last line without a newline, the hunk starts on a new line."
+  (git-gutter-test:with-hunk-appear
+    (goto-char (point-max))
+    (delete-char -1)
+    (setq git-gutter:diffinfos
+          (list (git-gutter-test:content-hunk 'added 10 10 "C")))
+    (git-gutter-test:hunk-appear-move 10)
+    (should (equal (overlay-start git-gutter--hunk-appear-overlay) (point-max)))
+    (should (equal (substring-no-properties
+                    (overlay-get git-gutter--hunk-appear-overlay 'after-string))
+                   "\nC\n"))))
 
 (ert-deftest git-gutter:hunk-appear-delay ()
   "With a delay, the idle timer shows the hunk."
@@ -1808,7 +1821,7 @@ BODY starts with point on line 1."
       (should-not (git-gutter-test:hunk-appear-state))
       (should (timerp git-gutter--hunk-appear-timer))
       (git-gutter--hunk-appear-timer-function (current-buffer))
-      (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))
+      (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
       ;; Off every hunk before the timer fires: no timer, no hunk.
       (git-gutter-test:hunk-appear-move 5)
       (git-gutter-test:hunk-appear-move 10)
@@ -1823,7 +1836,7 @@ BODY starts with point on line 1."
     (insert "x")
     (should-not (git-gutter-test:hunk-appear-state))
     (git-gutter--hunk-appear-post-command)
-    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))))
+    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))))
 
 (ert-deftest git-gutter:hunk-appear-update ()
   "An update shows the new hunk at point, and clearing the gutter hides it."
@@ -1831,7 +1844,7 @@ BODY starts with point on line 1."
     (git-gutter-test:hunk-appear-move 2)
     (git-gutter:update-diffinfo
      (list (git-gutter-test:content-hunk 'modified 2 3 "A2")))
-    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A2\n")))
+    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A2\n")))
     (git-gutter:clear-gutter)
     (should-not (git-gutter-test:hunk-appear-state))))
 

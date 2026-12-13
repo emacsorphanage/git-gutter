@@ -38,6 +38,9 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 - `git-gutter:popup-hunk-inline-at-point` and
   `git-gutter-hunk-appear-mode` highlight the words that changed within
   a line, as the popup does (`diff-refine`).
+- `git-gutter-hunk-appear-mode` shows the hunk below its last line
+  instead of above its first line, so the line of point stays where it
+  is on the screen; only the text after the hunk moves down.
 
 ### Removed
 

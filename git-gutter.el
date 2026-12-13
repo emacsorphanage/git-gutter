@@ -1848,8 +1848,10 @@ when point is on another line.")
     (setq git-gutter--hunk-appear-timer nil)))
 
 (defun git-gutter--hunk-appear-show ()
-  "Show the hunk at point above its first line, or hide it off every hunk.
-The overlay shows what `git-gutter:popup-hunk-inline-at-point' shows."
+  "Show the hunk at point below its last line, or hide it off every hunk.
+The overlay shows what `git-gutter:popup-hunk-inline-at-point' shows.
+Below the hunk, it moves only the text after the hunk, not the line of
+point."
   (let ((hunk (git-gutter--hunk-at-point git-gutter:diffinfos)))
     (cond
      ((null hunk)
@@ -1857,13 +1859,20 @@ The overlay shows what `git-gutter:popup-hunk-inline-at-point' shows."
      ((not (equal (git-gutter--hunk-appear-key hunk)
                   git-gutter--hunk-appear-shown))
       (git-gutter--hunk-appear-hide)
-      (let ((pos (save-restriction
-                   (widen)
-                   (git-gutter:line-point (git-gutter-hunk-start-line hunk)))))
-        (setq git-gutter--hunk-appear-overlay (make-overlay pos pos)
-              git-gutter--hunk-appear-shown (git-gutter--hunk-appear-key hunk))
-        (overlay-put git-gutter--hunk-appear-overlay 'after-string
-                     (git-gutter--inline-hunk-string hunk)))))))
+      (save-restriction
+        (widen)
+        ;; The start of the line after the hunk; for a deleted hunk, the
+        ;; line after the deletion.
+        (let* ((pos (git-gutter:line-point
+                     (1+ (or (git-gutter-hunk-end-line hunk)
+                             (git-gutter-hunk-start-line hunk)))))
+               ;; At the end of a file without a final newline.
+               (newline (save-excursion (goto-char pos) (not (bolp)))))
+          (setq git-gutter--hunk-appear-overlay (make-overlay pos pos)
+                git-gutter--hunk-appear-shown (git-gutter--hunk-appear-key hunk))
+          (overlay-put git-gutter--hunk-appear-overlay 'after-string
+                       (concat (and newline "\n")
+                               (git-gutter--inline-hunk-string hunk)))))))))
 
 (defun git-gutter--hunk-appear-timer-function (buffer)
   (setq git-gutter--hunk-appear-timer nil)
@@ -1945,7 +1954,7 @@ again, which builds them anew."
 
 ;;;###autoload
 (define-minor-mode git-gutter-hunk-appear-mode
-  "Show the hunk at point in the buffer, above the hunk's first line.
+  "Show the hunk at point in the buffer, below the hunk's last line.
 The hunk appears after `git-gutter:hunk-appear-delay' seconds of idle
 time, as `git-gutter:popup-hunk-inline-at-point' shows it, and
 disappears when point leaves it or the buffer is edited."

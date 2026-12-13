@@ -1377,11 +1377,14 @@ line after it."
 (defvar-local git-gutter--hunk-commits nil
   "Hash table from the key of a hunk to the commits that made it, or nil.
 A value is a list of full commit hashes, newest first, and the symbol
-`uncommitted', or the symbol `pending' while git runs.  Every full
-update clears it, because HEAD may have moved.")
+`uncommitted', or the symbol `pending' while git runs.  It is cleared
+when HEAD moves; see `git-gutter--check-head'.")
+
+(defvar-local git-gutter--hunk-commits-head nil
+  "The hash of HEAD when `git-gutter--hunk-commits' was filled, or nil.")
 
 (defvar-local git-gutter--hunk-commits-generation 0
-  "Number of full updates; results of git started before the last one are dropped.")
+  "Number of moves of HEAD; results of git started before the last are dropped.")
 
 (defun git-gutter--hunk-key (hunk)
   (list git-gutter:start-revision (git-gutter-hunk-type hunk)
@@ -1390,8 +1393,11 @@ update clears it, because HEAD may have moved.")
 
 (defun git-gutter--git-async (args input callback)
   "Run git with ARGS, and call CALLBACK with its output, or nil if it fails.
-INPUT is nil, or a buffer whose text git reads on its standard input."
-  (let* ((output (generate-new-buffer " *git-gutter:git*"))
+INPUT is nil, or a buffer whose text git reads on its standard input.
+CALLBACK runs in the current buffer, so that git started from it runs in
+the same directory; a sentinel runs in whatever buffer is current."
+  (let* ((source (current-buffer))
+         (output (generate-new-buffer " *git-gutter:git*"))
          ;; A pipe, not a pty: git reads INPUT to its end.
          (process-connection-type nil)
          (proc (apply #'start-file-process "git-gutter:git" output
@@ -1410,7 +1416,10 @@ INPUT is nil, or a buffer whose text git reads on its standard input."
                           (with-current-buffer output (buffer-string)))))
            (when (buffer-live-p output)
              (kill-buffer output))
-           (funcall callback text)))))
+           (if (buffer-live-p source)
+               (with-current-buffer source
+                 (funcall callback text))
+             (funcall callback text))))))
     (when input
       ;; git may have exited already, with an error; then the sentinel
       ;; calls CALLBACK with nil.
@@ -1824,6 +1833,41 @@ The next command looks for the hunk at point again."
   (when git-gutter--hunk-appear-overlay
     (git-gutter--hunk-appear-show)))
 
+(defun git-gutter--check-head ()
+  "Clear `git-gutter--hunk-commits' if HEAD has moved, without waiting for git.
+Then look up again the commits of the hunks shown."
+  (when (and git-gutter:hunk-header
+             (git-gutter:revision-set-p)
+             (eq git-gutter:vcs-type 'git))
+    (let ((buffer (current-buffer)))
+      (git-gutter--git-async
+       (list "rev-parse" "HEAD") nil
+       (lambda (output)
+         (let ((head (and output (car (split-string output)))))
+           (when (and head (buffer-live-p buffer))
+             (with-current-buffer buffer
+               (unless (equal head git-gutter--hunk-commits-head)
+                 (let ((moved git-gutter--hunk-commits-head))
+                   (setq git-gutter--hunk-commits-head head)
+                   ;; The first answer finds nothing to clear.
+                   (when moved
+                     (setq git-gutter--hunk-commits nil)
+                     (cl-incf git-gutter--hunk-commits-generation)
+                     (git-gutter--show-hunk-commits-again))))))))))))
+
+(defun git-gutter--show-hunk-commits-again ()
+  "Show the commits of the hunks shown in the popup and in the buffer again."
+  (when (and git-gutter--popup-content
+             (eq git-gutter--popup-source (current-buffer))
+             (get-buffer git-gutter:popup-buffer))
+    (let ((hunk (cl-find git-gutter--popup-content git-gutter:diffinfos
+                         :key #'git-gutter-hunk-content :test #'equal)))
+      (when hunk
+        (git-gutter:update-popuped-buffer hunk))))
+  (when git-gutter--hunk-appear-overlay
+    (setq git-gutter--hunk-appear-shown nil)
+    (git-gutter--hunk-appear-show)))
+
 (defun git-gutter--hunk-commits-found (hunk)
   "Show the commits of HUNK where HUNK is shown."
   (let ((content (git-gutter-hunk-content hunk))
@@ -1925,9 +1969,8 @@ disappears when point leaves it or the buffer is edited."
   ;; The index or the commit may have changed since live update last read
   ;; the original version.
   (git-gutter:clear-live-update-cache)
-  ;; HEAD may have moved, and a revision such as HEAD~1 with it.
-  (setq git-gutter--hunk-commits nil)
-  (cl-incf git-gutter--hunk-commits-generation)
+  ;; HEAD may have moved, and with it the commits of the hunks.
+  (git-gutter--check-head)
   ;; Draw every sign again: a `wrap-prefix' that a sign overlay copied
   ;; may have changed without an edit.
   (git-gutter--set-edited t)

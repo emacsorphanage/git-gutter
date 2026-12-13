@@ -1872,12 +1872,17 @@ committed.  BODY runs with the hunks of the full update."
             (kill-buffer buf)))))))
 
 (defun git-gutter-test:hunk-lines (hunk)
-  "The lines of `git-gutter:hunk-header' for HUNK, after git has answered."
+  "The lines of `git-gutter:hunk-header' for HUNK, after git has answered.
+Wait in a buffer outside the repository: the sentinels of git run in
+the current buffer, as in a real session."
   (git-gutter--hunk-header-lines hunk)
-  (with-timeout (10 (error "git did not finish"))
-    (while (eq (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits)
-               'pending)
-      (accept-process-output nil 0.05)))
+  (let ((table git-gutter--hunk-commits)
+        (key (git-gutter--hunk-key hunk)))
+    (with-temp-buffer
+      (setq default-directory "/")
+      (with-timeout (10 (error "git did not finish"))
+        (while (eq (gethash key table) 'pending)
+          (accept-process-output nil 0.05)))))
   (git-gutter--hunk-header-lines hunk))
 
 (defun git-gutter-test:all-hunk-lines ()
@@ -2006,7 +2011,8 @@ finds in HEAD is not listed as not committed."
       (git-gutter-hunk-appear-mode -1))))
 
 (ert-deftest git-gutter:hunk-commits-cache ()
-  "git runs once per hunk, and again after a full update."
+  "git runs once per hunk; a full update keeps the commits, a move of HEAD
+clears them, and the hunk shown in the popup gets its new commits."
   (git-gutter-test:with-history
     (let ((runs 0)
           (hunk (car git-gutter:diffinfos)))
@@ -2016,11 +2022,35 @@ finds in HEAD is not listed as not committed."
         (git-gutter-test:hunk-lines hunk)
         (git-gutter-test:hunk-lines hunk)
         (should (= runs 1))
-        (git-gutter)
+        (git-gutter-test:full-update)
         (git-gutter-test:hunk-lines hunk)
-        (should (= runs 2))
-        (with-timeout (10 (error "git-gutter did not finish"))
-          (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
-            (accept-process-output nil 0.1)))))))
+        (should (= runs 1))
+        (unwind-protect
+            (progn
+              (git-gutter:update-popuped-buffer hunk)
+              ;; Commit the new line: HEAD moves.
+              (save-buffer)
+              (git-gutter-test:git "commit" "-q" "-a" "-m" "carol"
+                                   "--author=Carol <carol@example.com>")
+              (git-gutter-test:full-update)
+              (let ((head (string-trim (git-gutter-test:git "rev-parse" "HEAD"))))
+                (with-timeout (10 (error "HEAD was not read"))
+                  (while (not (equal git-gutter--hunk-commits-head head))
+                    (accept-process-output nil 0.05))))
+              (should (= runs 2))
+              (let ((git-gutter:hunk-header "%s"))
+                (should (equal (git-gutter-test:hunk-lines (car (last git-gutter:diffinfos)))
+                               '("carol"))))
+              ;; The popup showed the first hunk: it is shown again.
+              (git-gutter-test:hunk-lines (car git-gutter:diffinfos))
+              (should (string-match-p "bob" (git-gutter-test:popup-text))))
+          (kill-buffer git-gutter:popup-buffer))))))
+
+(defun git-gutter-test:full-update ()
+  "Run a full update and wait until it has finished."
+  (git-gutter)
+  (with-timeout (10 (error "git-gutter did not finish"))
+    (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
+      (accept-process-output nil 0.1))))
 
 ;;; test-git-gutter.el end here

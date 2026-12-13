@@ -154,11 +154,10 @@ window stops the following. When point is on no hunk,
 #### `git-gutter:reveal-hunk`
 
 Show the hunk at point below its last line, in the buffer itself, with
-the faces of the popup; with an active region, show all hunks that
-overlap the region, one after another, after the region. It disappears
-when point leaves the hunks or the buffer is edited.
-`git-gutter-reveal-mode` does the same without a key press.
-`git-gutter:pin-hunk` keeps it. The old name
+the faces of the popup; with an active region, show each hunk that
+overlaps the region below itself. It disappears when point leaves the
+hunks or the buffer is edited. `git-gutter-reveal-mode` does the same
+without a key press. `git-gutter:pin-hunk` keeps it. The old name
 `git-gutter:popup-hunk-inline-at-point` is obsolete.
 
 #### `git-gutter-reveal-mode`
@@ -167,8 +166,8 @@ Minor mode that shows the hunk at point as `git-gutter:reveal-hunk`
 does, without a key press: the hunk appears below its last line as soon
 as point moves onto it, or after `git-gutter:reveal-delay` seconds
 of idle time (default 0), and disappears when point leaves it or the
-buffer is edited. With an active region, it shows all hunks that overlap
-the region, one after another, after the region.
+buffer is edited. With an active region, it shows each hunk that
+overlaps the region below itself.
 `global-git-gutter-reveal-mode` turns it on in every file buffer.
 
 #### `git-gutter:pin-hunk`
@@ -176,13 +175,15 @@ the region, one after another, after the region.
 Pin the hunk at point. A pinned hunk shows its diff below it, as
 `git-gutter-reveal-mode` does, also when point leaves it or the
 window scrolls: you can read a long hunk, or keep the hunks you are
-reviewing in view. With an active region, the hunks of the region are
-pinned together, in one view; a hunk pinned with others before leaves
-them. A pin follows its hunk through edits and updates, and disappears
+reviewing in view. With an active region, each hunk of the region is
+pinned. A pin follows its hunk through edits and updates, and disappears
 with it.
 
-`git-gutter:unpin-hunk` unpins the hunk at point, or the hunks of the
-region; the hunks pinned together with them stay pinned.
+`git-gutter:unpin-hunk` unpins the hunk at point, or each hunk of the
+region.
+
+A click on a diff shown in the buffer, revealed or pinned, moves point
+to the first line of the clicked hunk, so the hunk commands work on it.
 
 `git-gutter:reveal-and-pin-all-hunks` shows the diff below every hunk
 of the buffer: it pins each hunk that is not pinned yet on its own, and

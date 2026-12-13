@@ -25,17 +25,20 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   function; nil shows nothing. `git-gutter:hunk-header-date-format`
   formats the date, and the face `git-gutter:hunk-header` the lines. Only
   git is supported.
-- With an active region, the hunk popup and `git-gutter-reveal-mode`
-  show all hunks that overlap the region, one after another, with the
-  commits of all of them; the overlay appears after the region.
-- `git-gutter:pin-hunk` pins the hunk at point, or the hunks of the
-  region together, and `git-gutter:unpin-hunk` unpins them. A pinned
+- With an active region, the hunk popup shows all hunks that overlap the
+  region, one after another, with the commits of all of them, and
+  `git-gutter-reveal-mode` shows each of them below itself.
+- `git-gutter:pin-hunk` pins the hunk at point, or each hunk of the
+  region, and `git-gutter:unpin-hunk` unpins them. A pinned
   hunk shows its diff below it, as `git-gutter-reveal-mode` shows
   it, also when point leaves it or the window scrolls. A pin follows its
   hunk through edits and updates, and disappears with it.
   `git-gutter:reveal-and-pin-all-hunks` shows the diff below every hunk,
   pinning each hunk not pinned yet on its own, and
   `git-gutter:unpin-all-hunks` unpins them all.
+- A click on a diff shown in the buffer, revealed or pinned, moves point
+  to the first line of the clicked hunk, where the hunk commands reach
+  it; before, point went to the line after the hunk.
 
 ### Changed
 
@@ -50,8 +53,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   (`diff-refine`).
 - `git-gutter:reveal-hunk` replaces
   `git-gutter:popup-hunk-inline-at-point`. It shows what
-  `git-gutter-reveal-mode` shows, below the hunk at point or the
-  hunks of the region, and it goes as there: when point leaves the hunks,
+  `git-gutter-reveal-mode` shows, below the hunk at point or below
+  each hunk of the region, and it goes as there: when point leaves the hunks,
   or the buffer is edited. Before, the hunk appeared above the line of
   point until the next key, and SPC only closed it.
 - `git-gutter-hunk-appear-mode`, `global-git-gutter-hunk-appear-mode` and

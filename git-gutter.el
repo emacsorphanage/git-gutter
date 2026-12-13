@@ -1781,7 +1781,7 @@ there is no hunk, the popup buffer shows only `git-gutter--popup-hint'."
                         (and (use-region-p) (region-end)))))
         (unless (equal here git-gutter--popup-last-line)
           (setq git-gutter--popup-last-line here)
-          (let ((hunks (cdr (git-gutter--hunks-to-show))))
+          (let ((hunks (git-gutter--hunks-to-show)))
             (cond
              ((null hunks)
               (when git-gutter--popup-content
@@ -1802,7 +1802,7 @@ every hunk.
 DIFFINFO is the hunk to show; nil means the hunk at point, or the hunks
 of the region."
   (interactive)
-  (let ((hunks (if diffinfo (list diffinfo) (cdr (git-gutter--hunks-to-show)))))
+  (let ((hunks (if diffinfo (list diffinfo) (git-gutter--hunks-to-show))))
     (save-selected-window
       (display-buffer
        (if hunks
@@ -1814,14 +1814,43 @@ of the region."
 
 (declare-function diff-refine-hunk "diff-mode")
 
+(defvar git-gutter--hunk-string-map
+  (let ((map (make-sparse-keymap)))
+    ;; On the press: `mouse-drag-region' would first put point after the
+    ;; diff, and redisplay shows it there.
+    (define-key map [down-mouse-1] #'git-gutter--goto-clicked-hunk)
+    (define-key map [mouse-1] #'ignore)
+    map)
+  "Keymap of the diffs shown in the buffer.")
+
+(defun git-gutter--goto-clicked-hunk (event)
+  "Move point to the first line of the hunk whose diff EVENT clicked.
+A click on a diff shown in the buffer would put point after the diff,
+on the line after the hunk, where the hunk commands do not reach it."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (object (posn-string posn))
+         (hunk (and object
+                    (get-text-property (cdr object) 'git-gutter-hunk (car object)))))
+    (when hunk
+      (select-window (posn-window posn))
+      (deactivate-mark)
+      (goto-char (save-restriction
+                   (widen)
+                   (git-gutter:line-point (git-gutter-hunk-start-line hunk)))))))
+
 (defun git-gutter--inline-hunks-string (hunks)
   "HUNKS one after another as a string, with the faces of `diff-mode'.
 The words that changed within a line have the faces of `diff-refine', as
-in the popup buffer.  The lines of `git-gutter:hunk-header' come first."
+in the popup buffer.  The lines of `git-gutter:hunk-header' come first.
+A click on the text of a hunk moves point to the hunk; see
+`git-gutter--goto-clicked-hunk'."
   (let ((header (git-gutter--hunks-header-lines hunks)))
     (with-temp-buffer
       (dolist (hunk hunks)
-        (insert (git-gutter-hunk-content hunk) "\n"))
+        (let ((start (point)))
+          (insert (git-gutter-hunk-content hunk) "\n")
+          (put-text-property start (point) 'git-gutter-hunk hunk)))
       (diff-mode)
       ;; Force-fontify the invisible temp buffer
       (font-lock-ensure)
@@ -1839,16 +1868,23 @@ in the popup buffer.  The lines of `git-gutter:hunk-header' come first."
         (when (overlay-get ov 'face)
           (add-face-text-property (overlay-start ov) (overlay-end ov)
                                   (overlay-get ov 'face))))
-      (concat (mapconcat (lambda (line)
-                           (propertize (concat line "\n")
-                                       'face 'git-gutter:hunk-header))
-                         header "")
-              (buffer-string)))))
+      (let ((text (concat (mapconcat (lambda (line)
+                                       ;; The commit lines go to the first hunk.
+                                       (propertize (concat line "\n")
+                                                   'face 'git-gutter:hunk-header
+                                                   'git-gutter-hunk (car hunks)))
+                                     header "")
+                          (buffer-string))))
+        (add-text-properties 0 (length text)
+                             (list 'keymap git-gutter--hunk-string-map
+                                   'help-echo "mouse-1: go to this hunk")
+                             text)
+        text))))
 
-(defvar-local git-gutter--reveal-overlay nil
-  "The overlay that shows a hunk in `git-gutter-reveal-mode', or nil.")
+(defvar-local git-gutter--reveal-overlays nil
+  "The overlays that show hunks in `git-gutter-reveal-mode', one per hunk.")
 (defvar-local git-gutter--reveal-shown nil
-  "The key of what the overlay shows, or nil.
+  "The key of what the overlays show, or nil.
 See `git-gutter--reveal-key'.")
 (defvar-local git-gutter--reveal-line nil
   "The line of point and the region after the previous command, or nil.
@@ -1859,10 +1895,9 @@ looks for hunks only when it changes.")
   "Idle timer that shows the hunk at point, or nil.")
 
 (defun git-gutter--hunks-to-show ()
-  "What the popup and `git-gutter-reveal-mode' show: (LINE . HUNKS), or nil.
-With an active region, HUNKS are the hunks that overlap the lines of the
-region; otherwise the hunk at point.  The overlay goes at the start of
-LINE, the line after the region and after HUNKS."
+  "The hunks that the popup and `git-gutter-reveal-mode' show, or nil.
+With an active region, the hunks that overlap the lines of the region;
+otherwise the hunk at point."
   (when git-gutter:diffinfos
     (save-restriction
       (widen)
@@ -1881,34 +1916,25 @@ LINE, the line after the region and after HUNKS."
                         t))))
              (end-line (lambda (hunk)
                          (or (git-gutter-hunk-end-line hunk)
-                             (1+ (git-gutter-hunk-start-line hunk)))))
-             (hunks (cl-remove-if-not
-                     (lambda (hunk)
-                       (and (<= (git-gutter-hunk-start-line hunk) last)
-                            (>= (funcall end-line hunk) first)))
-                     git-gutter:diffinfos)))
-        (when hunks
-          (cons (1+ (apply #'max last
-                           (mapcar (lambda (hunk)
-                                     (or (git-gutter-hunk-end-line hunk)
-                                         (git-gutter-hunk-start-line hunk)))
-                                   hunks)))
-                hunks))))))
+                             (1+ (git-gutter-hunk-start-line hunk))))))
+        (cl-remove-if-not
+         (lambda (hunk)
+           (and (<= (git-gutter-hunk-start-line hunk) last)
+                (>= (funcall end-line hunk) first)))
+         git-gutter:diffinfos)))))
 
-(defun git-gutter--reveal-key (target)
-  "What decides how TARGET, from `git-gutter--hunks-to-show', looks."
-  (cons (car target)
-        (mapcar (lambda (hunk)
-                  (list (git-gutter-hunk-start-line hunk)
-                        (git-gutter-hunk-content hunk)))
-                (cdr target))))
+(defun git-gutter--reveal-key (hunks)
+  "What decides how HUNKS, from `git-gutter--hunks-to-show', look."
+  (mapcar (lambda (hunk)
+            (list (git-gutter-hunk-start-line hunk)
+                  (git-gutter-hunk-content hunk)))
+          hunks))
 
 (defun git-gutter--reveal-hide ()
-  "Delete the overlay that shows a hunk in the current buffer."
-  (when git-gutter--reveal-overlay
-    (delete-overlay git-gutter--reveal-overlay)
-    (setq git-gutter--reveal-overlay nil
-          git-gutter--reveal-shown nil)))
+  "Delete the overlays that show hunks in the current buffer."
+  (mapc #'delete-overlay git-gutter--reveal-overlays)
+  (setq git-gutter--reveal-overlays nil
+        git-gutter--reveal-shown nil))
 
 (defun git-gutter--reveal-cancel-timer ()
   (when git-gutter--reveal-timer
@@ -1916,36 +1942,37 @@ LINE, the line after the region and after HUNKS."
     (setq git-gutter--reveal-timer nil)))
 
 (defun git-gutter--reveal-show ()
-  "Show the hunk at point, or the hunks of the region, below them.
-Hide the overlay if there is no hunk to show.  Below the
-hunks, it moves only the text after them, not the line of point."
-  (let ((target (git-gutter--hunks-to-show)))
+  "Show the hunk at point, or each hunk of the region, below itself.
+Hide the overlays if there is no hunk to show.  Below the hunk, the diff
+moves only the text after it, not the line of point."
+  (let ((hunks (git-gutter--hunks-to-show)))
     (cond
-     ((null target)
+     ((null hunks)
       (git-gutter--reveal-hide))
-     ((not (equal (git-gutter--reveal-key target)
-                  git-gutter--reveal-shown))
+     ((not (equal (git-gutter--reveal-key hunks) git-gutter--reveal-shown))
       (git-gutter--reveal-hide)
-      ;; A pinned hunk shows already.
-      (unless (cl-every (lambda (hunk) (memq hunk (git-gutter--pinned-hunks)))
-                        (cdr target))
-        (setq git-gutter--reveal-overlay
-              (git-gutter--hunks-overlay (car target) (cdr target))
-              git-gutter--reveal-shown (git-gutter--reveal-key target)))))))
+      (let ((pinned (git-gutter--pinned-hunks)))
+        (dolist (hunk hunks)
+          ;; A pinned hunk shows already.
+          (unless (memq hunk pinned)
+            (push (git-gutter--hunk-overlay hunk) git-gutter--reveal-overlays))))
+      (setq git-gutter--reveal-shown (git-gutter--reveal-key hunks))))))
 
-(defun git-gutter--hunks-overlay (line hunks)
-  "An overlay that shows HUNKS at the start of LINE.
-It shows for each hunk its commits and its diff, with the faces of the
-popup."
+(defun git-gutter--hunk-overlay (hunk)
+  "An overlay that shows HUNK, its commits and its diff, below it.
+It is at the start of the line after the hunk; for a deleted hunk, the
+line after the deletion."
   (save-restriction
     (widen)
-    (let* ((pos (git-gutter:line-point line))
+    (let* ((pos (git-gutter:line-point
+                 (1+ (or (git-gutter-hunk-end-line hunk)
+                         (git-gutter-hunk-start-line hunk)))))
            ;; At the end of a file without a final newline.
            (newline (save-excursion (goto-char pos) (not (bolp))))
            (overlay (make-overlay pos pos)))
       (overlay-put overlay 'after-string
                    (concat (and newline "\n")
-                           (git-gutter--inline-hunks-string hunks)))
+                           (git-gutter--inline-hunks-string (list hunk))))
       overlay)))
 
 (defun git-gutter--reveal-timer-function (buffer)
@@ -2029,7 +2056,7 @@ as it goes there: when point leaves the hunks, or the buffer is edited.
 
 (defun git-gutter--reveal-refresh ()
   "Show the hunk at point again after an update, if a hunk is shown."
-  (when git-gutter--reveal-overlay
+  (when git-gutter--reveal-overlays
     (git-gutter--reveal-show)))
 
 (defun git-gutter--check-head ()
@@ -2062,18 +2089,18 @@ again, which builds them anew."
              (get-buffer git-gutter:popup-buffer))
     (git-gutter--update-popup git-gutter--popup-hunks))
   (git-gutter--show-pins t)
-  (when git-gutter--reveal-overlay
+  (when git-gutter--reveal-overlays
     (setq git-gutter--reveal-shown nil)
     (git-gutter--reveal-show)))
 
 ;;; Pinned hunks
 
 (cl-defstruct (git-gutter--pin (:constructor git-gutter--make-pin))
-  "Hunks shown below them whatever point does.
-HUNKS is a list of (BODY . LINE): the changed lines of a hunk, without
-its @@ line, and the line it starts on.  NOW is the list of the current
-hunks they match, OVERLAY shows them, and KEY is what it shows."
-  hunks now overlay key)
+  "A hunk shown below it whatever point does.
+ENTRY is (BODY . LINE): the changed lines of the hunk, without its @@
+line, and the line it starts on.  NOW is the current hunk it matches,
+OVERLAY shows it, and KEY is what it shows."
+  entry now overlay key)
 
 (defvar-local git-gutter--pins nil
   "The pins of the buffer, a list of `git-gutter--pin'.")
@@ -2083,12 +2110,12 @@ hunks they match, OVERLAY shows them, and KEY is what it shows."
   (let ((content (git-gutter-hunk-content hunk)))
     (substring content (or (string-match-p "\n" content) (length content)))))
 
-(defun git-gutter--pin-entry (hunk)
+(defun git-gutter--hunk-entry (hunk)
   (cons (git-gutter--hunk-body hunk) (git-gutter-hunk-start-line hunk)))
 
 (defun git-gutter--pinned-hunks ()
   "The current hunks that a pin shows."
-  (apply #'append (mapcar #'git-gutter--pin-now git-gutter--pins)))
+  (delq nil (mapcar #'git-gutter--pin-now git-gutter--pins)))
 
 (defun git-gutter--find-pinned-hunk (entry taken)
   "The current hunk for ENTRY of a pin, not in TAKEN, or nil.
@@ -2109,109 +2136,84 @@ as after an edit inside the hunk, the hunk that covers that line."
                             (1+ (git-gutter-hunk-start-line hunk)))))
                   free))))
 
-(defun git-gutter--show-pins (&optional again)
-  "Show each pin below its current hunks, and drop pins without hunks.
-Draw a pin only if what it shows has changed, or AGAIN is non-nil."
-  (let (taken)
-    (dolist (pin git-gutter--pins)
-      (let ((now nil))
-        (dolist (entry (git-gutter--pin-hunks pin))
-          (let ((hunk (git-gutter--find-pinned-hunk entry taken)))
-            (when hunk
-              (push hunk now)
-              (push hunk taken))))
-        (setq now (cl-sort now #'< :key #'git-gutter-hunk-start-line))
-        (setf (git-gutter--pin-now pin) now
-              (git-gutter--pin-hunks pin) (mapcar #'git-gutter--pin-entry now))
-        (if (null now)
-            (progn (when (git-gutter--pin-overlay pin)
-                     (delete-overlay (git-gutter--pin-overlay pin)))
-                   (setq git-gutter--pins (delq pin git-gutter--pins)))
-          (let* ((line (1+ (apply #'max (mapcar (lambda (hunk)
-                                                  (or (git-gutter-hunk-end-line hunk)
-                                                      (git-gutter-hunk-start-line hunk)))
-                                                now))))
-                 (key (cons line (mapcar #'git-gutter-hunk-content now))))
-            (when (or again (not (equal key (git-gutter--pin-key pin))))
-              (when (git-gutter--pin-overlay pin)
-                (delete-overlay (git-gutter--pin-overlay pin)))
-              (setf (git-gutter--pin-overlay pin) (git-gutter--hunks-overlay line now)
-                    (git-gutter--pin-key pin) key))))))))
-
 (defun git-gutter--remove-pin (pin)
   (when (git-gutter--pin-overlay pin)
     (delete-overlay (git-gutter--pin-overlay pin)))
   (setq git-gutter--pins (delq pin git-gutter--pins)))
 
+(defun git-gutter--show-pins (&optional again)
+  "Show each pin below its current hunk, and drop pins without a hunk.
+Draw a pin only if what it shows has changed, or AGAIN is non-nil."
+  (let (taken)
+    (dolist (pin (copy-sequence git-gutter--pins))
+      (let ((hunk (git-gutter--find-pinned-hunk (git-gutter--pin-entry pin) taken)))
+        (if (null hunk)
+            (git-gutter--remove-pin pin)
+          (push hunk taken)
+          (setf (git-gutter--pin-now pin) hunk
+                (git-gutter--pin-entry pin) (git-gutter--hunk-entry hunk))
+          (let ((key (list (git-gutter-hunk-start-line hunk)
+                           (git-gutter-hunk-end-line hunk)
+                           (git-gutter-hunk-content hunk))))
+            (when (or again (not (equal key (git-gutter--pin-key pin))))
+              (when (git-gutter--pin-overlay pin)
+                (delete-overlay (git-gutter--pin-overlay pin)))
+              (setf (git-gutter--pin-overlay pin) (git-gutter--hunk-overlay hunk)
+                    (git-gutter--pin-key pin) key))))))))
+
 (defun git-gutter--pins-changed ()
-  "Show the pins, and let `git-gutter-reveal-mode' look again."
+  "Show the pins, and show again what was revealed."
   (git-gutter--show-pins)
-  (let ((shown git-gutter--reveal-overlay))
+  (let ((shown git-gutter--reveal-overlays))
     (setq git-gutter--reveal-shown nil)
     (when (or git-gutter-reveal-mode shown)
       (git-gutter--reveal-show))))
 
-(defun git-gutter--unpin (hunks)
-  "Take HUNKS out of their pins; drop a pin left without hunks.
-The other hunks of a pin stay pinned together."
-  (dolist (pin (copy-sequence git-gutter--pins))
-    (let ((now (git-gutter--pin-now pin)))
-      (when (cl-intersection hunks now)
-        (let ((rest (cl-set-difference now hunks)))
-          (if (null rest)
-              (git-gutter--remove-pin pin)
-            (setf (git-gutter--pin-now pin) rest
-                  (git-gutter--pin-hunks pin) (mapcar #'git-gutter--pin-entry rest)
-                  ;; Draw it again.
-                  (git-gutter--pin-key pin) nil)))))))
+(defun git-gutter--pin (hunks)
+  "Pin each of HUNKS that is not pinned yet.  Return the hunks pinned."
+  (let ((new (cl-set-difference hunks (git-gutter--pinned-hunks))))
+    (dolist (hunk new)
+      (push (git-gutter--make-pin :entry (git-gutter--hunk-entry hunk) :now hunk)
+            git-gutter--pins))
+    new))
 
 (defun git-gutter:pin-hunk ()
-  "Pin the hunk at point, or the hunks of the region together.
+  "Pin the hunk at point, or each hunk of the region.
 A pinned hunk shows its diff below it, as `git-gutter-reveal-mode'
 shows it, also when point leaves it or the window scrolls: the diff
-that `git-gutter-reveal-mode' shows stays.  The hunks of an active
-region are pinned in one view; a hunk that was pinned with others
-leaves them.  `git-gutter:unpin-hunk' unpins."
+that `git-gutter-reveal-mode' or `git-gutter:reveal-hunk' shows stays.
+`git-gutter:unpin-hunk' unpins."
   (interactive)
-  (let ((hunks (cdr (git-gutter--hunks-to-show))))
+  (let ((hunks (git-gutter--hunks-to-show)))
     (cond
      ((null hunks)
       (message "No hunk here"))
-     ((and (not (use-region-p))
-           (cl-subsetp hunks (git-gutter--pinned-hunks)))
-      (message "The hunk is pinned already"))
+     ((null (git-gutter--pin hunks))
+      (message "Pinned already"))
      (t
-      ;; A hunk is in one pin at most.
-      (git-gutter--unpin hunks)
-      (push (git-gutter--make-pin :hunks (mapcar #'git-gutter--pin-entry hunks))
-            git-gutter--pins)
       (deactivate-mark)
       (git-gutter--pins-changed)))))
 
 (defun git-gutter:unpin-hunk ()
-  "Unpin the hunk at point, or the hunks of the region.
-Hunks pinned together with them stay pinned.  See `git-gutter:pin-hunk'."
+  "Unpin the hunk at point, or each hunk of the region.
+See `git-gutter:pin-hunk'."
   (interactive)
-  (let ((hunks (cl-intersection (cdr (git-gutter--hunks-to-show))
+  (let ((hunks (cl-intersection (git-gutter--hunks-to-show)
                                 (git-gutter--pinned-hunks))))
     (if (null hunks)
         (message "No pinned hunk here")
-      (git-gutter--unpin hunks)
+      (dolist (pin (copy-sequence git-gutter--pins))
+        (when (memq (git-gutter--pin-now pin) hunks)
+          (git-gutter--remove-pin pin)))
       (deactivate-mark)
       (git-gutter--pins-changed))))
 
 (defun git-gutter:reveal-and-pin-all-hunks ()
-  "Show the diff below every hunk of the buffer.
-Pin each hunk that is not pinned yet on its own; pins that exist, also
-those of several hunks together, stay as they are.  See
-`git-gutter:pin-hunk'; `git-gutter:unpin-all-hunks' removes the pins."
+  "Show the diff below every hunk of the buffer, and pin it.
+See `git-gutter:pin-hunk'; `git-gutter:unpin-all-hunks' removes the pins."
   (interactive)
   (git-gutter--show-pins)
-  (let ((pinned (git-gutter--pinned-hunks)))
-    (dolist (hunk git-gutter:diffinfos)
-      (unless (memq hunk pinned)
-        (push (git-gutter--make-pin :hunks (list (git-gutter--pin-entry hunk)))
-              git-gutter--pins))))
+  (git-gutter--pin git-gutter:diffinfos)
   (git-gutter--pins-changed))
 
 (defun git-gutter:unpin-all-hunks ()

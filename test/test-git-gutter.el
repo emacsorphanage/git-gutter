@@ -1760,12 +1760,19 @@ BODY starts with point on line 1."
            (progn ,@body)
          (git-gutter--reveal-cancel-timer)))))
 
+(defun git-gutter-test:overlay-states (overlays)
+  "(LINE TEXT) of each of OVERLAYS, sorted by line."
+  (sort (mapcar (lambda (ov)
+                  (list (line-number-at-pos (overlay-start ov))
+                        (substring-no-properties (overlay-get ov 'after-string))))
+                overlays)
+        (lambda (a b) (< (car a) (car b)))))
+
 (defun git-gutter-test:reveal-state ()
-  "(LINE TEXT) of the overlay that shows a hunk, or nil."
-  (let ((ov git-gutter--reveal-overlay))
-    (when ov
-      (list (line-number-at-pos (overlay-start ov))
-            (substring-no-properties (overlay-get ov 'after-string))))))
+  "(LINE TEXT) of the overlay that shows a hunk, a list of them for
+several hunks, or nil."
+  (let ((states (git-gutter-test:overlay-states git-gutter--reveal-overlays)))
+    (if (cdr states) states (car states))))
 
 (defun git-gutter-test:reveal-move (line)
   (git-gutter-test:goto-line line)
@@ -1803,9 +1810,9 @@ BODY starts with point on line 1."
     (should-not (git-gutter-test:reveal-state))
     (git-gutter-test:reveal-move 3)
     (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))
-    (let ((ov git-gutter--reveal-overlay))
+    (let ((ov (car git-gutter--reveal-overlays)))
       (git-gutter-test:reveal-move 2)
-      (should (eq git-gutter--reveal-overlay ov)))
+      (should (eq (car git-gutter--reveal-overlays) ov)))
     (git-gutter-test:reveal-move 5)
     (should (equal (git-gutter-test:reveal-state) '(6 "B\n")))
     ;; Same content, another hunk: the overlay moves.
@@ -1823,9 +1830,9 @@ BODY starts with point on line 1."
     (setq git-gutter:diffinfos
           (list (git-gutter-test:content-hunk 'added 10 10 "C")))
     (git-gutter-test:reveal-move 10)
-    (should (equal (overlay-start git-gutter--reveal-overlay) (point-max)))
+    (should (equal (overlay-start (car git-gutter--reveal-overlays)) (point-max)))
     (should (equal (substring-no-properties
-                    (overlay-get git-gutter--reveal-overlay 'after-string))
+                    (overlay-get (car git-gutter--reveal-overlays) 'after-string))
                    "\nC\n"))))
 
 (defun git-gutter-test:select-lines (first last)
@@ -1837,15 +1844,15 @@ BODY starts with point on line 1."
   (activate-mark))
 
 (ert-deftest git-gutter:reveal-region ()
-  "With an active region, the overlay shows all hunks that overlap it,
-after the region and after those hunks."
+  "With an active region, each hunk that overlaps it shows its diff below
+itself."
   (git-gutter-test:with-reveal
     (let ((transient-mark-mode t))
       ;; Lines 2-5: the hunks of lines 2-3 and 5.
       (git-gutter-test:select-lines 2 5)
       (git-gutter--reveal-post-command)
-      (should (equal (git-gutter-test:reveal-state) '(6 "A\nB\n")))
-      ;; Lines 1-2 end inside the hunk of lines 2-3: below that hunk.
+      (should (equal (git-gutter-test:reveal-state) '((4 "A\n") (6 "B\n"))))
+      ;; Lines 1-2: the hunk of lines 2-3.
       (git-gutter-test:select-lines 1 2)
       (git-gutter--reveal-post-command)
       (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))
@@ -1861,12 +1868,11 @@ after the region and after those hunks."
 
 (defun git-gutter-test:pins ()
   "(LINE TEXT) of each pin overlay, sorted by line."
-  (sort (mapcar (lambda (pin)
-                  (let ((ov (git-gutter--pin-overlay pin)))
-                    (list (line-number-at-pos (overlay-start ov))
-                          (substring-no-properties (overlay-get ov 'after-string)))))
-                git-gutter--pins)
-        (lambda (a b) (< (car a) (car b)))))
+  (git-gutter-test:overlay-states (mapcar #'git-gutter--pin-overlay git-gutter--pins)))
+
+(defconst git-gutter-test:diff-a "@@ -2,2 +2,2 @@\n-x\n+2\n")
+(defconst git-gutter-test:diff-b "@@ -6 +5,0 @@\n-y\n")
+(defconst git-gutter-test:diff-c "@@ -8,0 +8 @@\n+8\n")
 
 (defmacro git-gutter-test:with-pins (&rest body)
   "Run BODY in a buffer with lines 1..10 and three hunks with real contents.
@@ -1899,53 +1905,81 @@ nothing; `git-gutter:unpin-hunk' unpins it."
     (should-not (overlays-in (point-min) (point-max)))))
 
 (ert-deftest git-gutter:pin-region ()
-  "The hunks of the region are pinned together; unpinning one of them
-leaves the others pinned together."
+  "Each hunk of the region is pinned on its own; unpinning one of them
+leaves the others pinned."
   (git-gutter-test:with-pins
     (git-gutter-test:select-lines 2 9)
     (git-gutter:pin-hunk)
     (should-not (use-region-p))
     (should (equal (git-gutter-test:pins)
-                   '((9 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n@@ -8,0 +8 @@\n+8\n"))))
+                   `((4 ,git-gutter-test:diff-a) (6 ,git-gutter-test:diff-b)
+                     (9 ,git-gutter-test:diff-c))))
     (git-gutter-test:goto-line 5)
     (git-gutter:unpin-hunk)
-    (should (equal (git-gutter-test:pins)
-                   '((9 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -8,0 +8 @@\n+8\n"))))))
+    (should (equal (mapcar #'car (git-gutter-test:pins)) '(4 9)))))
 
 (ert-deftest git-gutter:pin-region-over-pinned-and-unpinned ()
-  "A region over pinned and unpinned hunks pins them together; the hunks
-left in an earlier pin stay pinned; unpinning the region unpins exactly
-its hunks."
+  "A region over pinned and unpinned hunks pins those not pinned yet;
+unpinning a region unpins exactly its hunks."
   (git-gutter-test:with-pins
     (git-gutter-test:select-lines 2 6)
     (git-gutter:pin-hunk)
     ;; Lines 5-8: the hunk of line 5, pinned, and of line 8, not pinned.
     (git-gutter-test:select-lines 5 8)
     (git-gutter:pin-hunk)
-    (should (equal (git-gutter-test:pins)
-                   '((4 "@@ -2,2 +2,2 @@\n-x\n+2\n")
-                     (9 "@@ -6 +5,0 @@\n-y\n@@ -8,0 +8 @@\n+8\n"))))
+    (should (equal (mapcar #'car (git-gutter-test:pins)) '(4 6 9)))
     (git-gutter-test:select-lines 3 5)
     (git-gutter:unpin-hunk)
-    (should (equal (git-gutter-test:pins) '((9 "@@ -8,0 +8 @@\n+8\n"))))))
+    (should (equal (mapcar #'car (git-gutter-test:pins)) '(9)))))
 
 (ert-deftest git-gutter:reveal-and-pin-all-hunks ()
-  "Pin every hunk not pinned yet on its own, keep the pins that exist, and
-unpin them all."
+  "Pin every hunk not pinned yet, keep the pins that exist, and unpin
+them all."
   (git-gutter-test:with-pins
-    ;; The hunks of lines 2-3 and 5 together.
-    (git-gutter-test:select-lines 2 6)
+    (git-gutter-test:goto-line 2)
     (git-gutter:pin-hunk)
     (git-gutter:reveal-and-pin-all-hunks)
-    (should (equal (git-gutter-test:pins)
-                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n")
-                     (9 "@@ -8,0 +8 @@\n+8\n"))))
+    (should (equal (mapcar #'car (git-gutter-test:pins)) '(4 6 9)))
     ;; Again: nothing changes.
     (git-gutter:reveal-and-pin-all-hunks)
-    (should (= (length git-gutter--pins) 2))
+    (should (= (length git-gutter--pins) 3))
     (git-gutter:unpin-all-hunks)
     (should-not git-gutter--pins)
     (should-not (overlays-in (point-min) (point-max)))))
+
+(defun git-gutter-test:click-on (overlay text)
+  "A down-mouse-1 event on the first TEXT in the after-string of OVERLAY."
+  (let* ((string (overlay-get overlay 'after-string))
+         (index (string-match (regexp-quote text) string)))
+    (list 'down-mouse-1 (list (selected-window) (overlay-start overlay) '(0 . 0) 0
+                         (cons string index) (overlay-start overlay)
+                         nil nil nil nil))))
+
+(defun git-gutter-test:pin-showing (text)
+  "The overlay of the pin whose diff contains TEXT."
+  (git-gutter--pin-overlay
+   (cl-find-if (lambda (pin)
+                 (string-match-p (regexp-quote text)
+                                 (overlay-get (git-gutter--pin-overlay pin)
+                                              'after-string)))
+               git-gutter--pins)))
+
+(ert-deftest git-gutter:click-on-shown-hunk ()
+  "A click on a shown diff moves point to the start of its hunk; there,
+`git-gutter:unpin-hunk' unpins it."
+  (git-gutter-test:with-pins
+    (git-gutter-test:select-lines 2 9)
+    (git-gutter:pin-hunk)
+    (let ((ov (git-gutter-test:pin-showing "-y")))
+      (should (eq (lookup-key (get-text-property
+                               0 'keymap (overlay-get ov 'after-string))
+                              [down-mouse-1])
+                  #'git-gutter--goto-clicked-hunk))
+      (goto-char (point-max))
+      (git-gutter--goto-clicked-hunk (git-gutter-test:click-on ov "-y"))
+      (should (= (line-number-at-pos) 5))
+      (git-gutter:unpin-hunk)
+      (should (equal (mapcar #'car (git-gutter-test:pins)) '(4 9))))))
 
 (ert-deftest git-gutter:pin-follows-hunk ()
   "After an update, a pin follows its hunk: moved, or edited inside; it
@@ -1973,12 +2007,12 @@ disappears with its hunk."
       (git-gutter-reveal-mode 1)
       (git-gutter-test:goto-line 2)
       (git-gutter--reveal-post-command)
-      (should git-gutter--reveal-overlay)
+      (should (car git-gutter--reveal-overlays))
       (git-gutter:pin-hunk)
-      (should-not git-gutter--reveal-overlay)
+      (should-not (car git-gutter--reveal-overlays))
       (should (= (length (overlays-in (point-min) (point-max))) 1))
       (git-gutter:unpin-hunk)
-      (should git-gutter--reveal-overlay)
+      (should (car git-gutter--reveal-overlays))
       (git-gutter-reveal-mode -1))))
 
 (ert-deftest git-gutter:reveal-hunk ()
@@ -2007,18 +2041,18 @@ and it goes as there: when point leaves the hunk, or on an edit."
     (should-not (memq #'git-gutter--reveal-after-change after-change-functions))))
 
 (ert-deftest git-gutter:reveal-hunk-region-and-pin ()
-  "`git-gutter:reveal-hunk' shows the hunks of the region; pinning keeps
-them, in place of the revealed diff."
+  "`git-gutter:reveal-hunk' shows each hunk of the region below itself;
+pinning keeps them, in place of the revealed diffs."
   (git-gutter-test:with-pins
     (git-gutter-test:select-lines 2 5)
     (git-gutter:reveal-hunk)
     (should (equal (git-gutter-test:reveal-state)
-                   '(6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n")))
+                   `((4 ,git-gutter-test:diff-a) (6 ,git-gutter-test:diff-b))))
     (git-gutter:pin-hunk)
-    (should-not git-gutter--reveal-overlay)
+    (should-not git-gutter--reveal-overlays)
     (should (equal (git-gutter-test:pins)
-                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n"))))
-    (should (= (length (overlays-in (point-min) (point-max))) 1))))
+                   `((4 ,git-gutter-test:diff-a) (6 ,git-gutter-test:diff-b))))
+    (should (= (length (overlays-in (point-min) (point-max))) 2))))
 
 (ert-deftest git-gutter:popup-hunk-inline-at-point-obsolete ()
   "The old name runs `git-gutter:reveal-hunk'."
@@ -2245,11 +2279,11 @@ finds in HEAD is not listed as not committed."
       (goto-char (point-min))
       (forward-line 1)
       (git-gutter--reveal-post-command)
-      (should (string-prefix-p "…\n" (overlay-get git-gutter--reveal-overlay
+      (should (string-prefix-p "…\n" (overlay-get (car git-gutter--reveal-overlays)
                                                  'after-string)))
       (git-gutter-test:hunk-lines (car git-gutter:diffinfos))
       (should (string-match-p "\\`[0-9a-f]\\{7\\} bob .*\n[0-9a-f]\\{7\\} alice "
-                              (overlay-get git-gutter--reveal-overlay
+                              (overlay-get (car git-gutter--reveal-overlays)
                                            'after-string)))
       (git-gutter-reveal-mode -1))))
 

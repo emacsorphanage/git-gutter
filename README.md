@@ -146,9 +146,10 @@ Popup current diff hunk(alias `git-gutter:popup-diff`)
 While a window shows the popup buffer, it follows point: when point
 moves onto another hunk, the popup buffer shows that hunk. When point is
 on no hunk, the popup buffer shows only the line "# Move point to a hunk
-to show its diff". Closing the popup window stops the following. When
-point is on no hunk, `git-gutter:popup-hunk` opens the popup window
-anyway.
+to show its diff". With an active region, the popup buffer shows all
+hunks that overlap the region, one after another. Closing the popup
+window stops the following. When point is on no hunk,
+`git-gutter:popup-hunk` opens the popup window anyway.
 
 #### `git-gutter:popup-hunk-inline-at-point`
 
@@ -161,7 +162,9 @@ Minor mode that shows the hunk at point as
 `git-gutter:popup-hunk-inline-at-point` does, without a key press: the
 hunk appears below its last line as soon as point moves onto it, or
 after `git-gutter:hunk-appear-delay` seconds of idle time (default 0),
-and disappears when point leaves it or the buffer is edited.
+and disappears when point leaves it or the buffer is edited. With an
+active region, it shows all hunks that overlap the region, one after
+another, after the region.
 `global-git-gutter-hunk-appear-mode` turns it on in every file buffer.
 
 #### `git-gutter:stage-hunk`

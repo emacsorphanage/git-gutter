@@ -1636,9 +1636,9 @@ showing hunk A in a window."
   "New hunk structs with the same content do not redraw the popup buffer."
   (git-gutter-test:with-popup
     (let ((calls 0))
-      (cl-letf* ((orig (symbol-function 'git-gutter:update-popuped-buffer))
-                 ((symbol-function 'git-gutter:update-popuped-buffer)
-                  (lambda (hunk) (cl-incf calls) (funcall orig hunk))))
+      (cl-letf* ((orig (symbol-function 'git-gutter--update-popup))
+                 ((symbol-function 'git-gutter--update-popup)
+                  (lambda (hunks) (cl-incf calls) (funcall orig hunks))))
         (setq git-gutter:diffinfos
               (mapcar #'copy-git-gutter-hunk git-gutter:diffinfos))
         (git-gutter-test:goto-line 3)
@@ -1714,6 +1714,20 @@ showing hunk A in a window."
         (should-not (git-gutter-test:popup-header))
         (should (eq git-gutter--popup-source (current-buffer)))
         (set-window-buffer nil source)))))
+
+(ert-deftest git-gutter:popup-region ()
+  "With an active region, the popup shows all hunks that overlap it."
+  (git-gutter-test:with-popup
+    (let ((transient-mark-mode t))
+      (git-gutter-test:select-lines 1 6)
+      (git-gutter--popup-follow)
+      (should (equal (git-gutter-test:popup-text) "A\nB\n"))
+      (git-gutter:popup-hunk)
+      (should (equal (git-gutter-test:popup-text) "A\nB\n"))
+      (deactivate-mark)
+      (git-gutter-test:goto-line 8)
+      (git-gutter--popup-follow)
+      (should (equal (git-gutter-test:popup-text) "C\n")))))
 
 (ert-deftest git-gutter:popup-follow-stops-without-window ()
   "The hook removes itself when no window shows the popup buffer."
@@ -1812,6 +1826,37 @@ BODY starts with point on line 1."
     (should (equal (substring-no-properties
                     (overlay-get git-gutter--hunk-appear-overlay 'after-string))
                    "\nC\n"))))
+
+(defun git-gutter-test:select-lines (first last)
+  "Select lines FIRST to LAST, point on LAST, as `C-SPC' and `C-n' do."
+  (git-gutter-test:goto-line first)
+  (set-mark (point))
+  (git-gutter-test:goto-line last)
+  (end-of-line)
+  (activate-mark))
+
+(ert-deftest git-gutter:hunk-appear-region ()
+  "With an active region, the overlay shows all hunks that overlap it,
+after the region and after those hunks."
+  (git-gutter-test:with-hunk-appear
+    (let ((transient-mark-mode t))
+      ;; Lines 2-5: the hunks of lines 2-3 and 5.
+      (git-gutter-test:select-lines 2 5)
+      (git-gutter--hunk-appear-post-command)
+      (should (equal (git-gutter-test:hunk-appear-state) '(6 "A\nB\n")))
+      ;; Lines 1-2 end inside the hunk of lines 2-3: below that hunk.
+      (git-gutter-test:select-lines 1 2)
+      (git-gutter--hunk-appear-post-command)
+      (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
+      ;; Lines 9-10: no hunk.
+      (git-gutter-test:select-lines 9 10)
+      (git-gutter--hunk-appear-post-command)
+      (should-not (git-gutter-test:hunk-appear-state))
+      ;; Without the region, the hunk at point.
+      (deactivate-mark)
+      (git-gutter-test:goto-line 8)
+      (git-gutter--hunk-appear-post-command)
+      (should (equal (git-gutter-test:hunk-appear-state) '(9 "A\n"))))))
 
 (ert-deftest git-gutter:hunk-appear-delay ()
   "With a delay, the idle timer shows the hunk."
@@ -1957,6 +2002,15 @@ finds in HEAD is not listed as not committed."
     (let ((git-gutter:hunk-header "%s"))
       (dolist (hunk git-gutter:diffinfos)
         (should-not (member "Not committed yet" (git-gutter-test:hunk-lines hunk)))))))
+
+(ert-deftest git-gutter:hunk-commits-of-several-hunks ()
+  "Several hunks list each of their commits once, newest first."
+  (git-gutter-test:with-history
+    (let ((git-gutter:hunk-header "%s"))
+      (dolist (hunk git-gutter:diffinfos)
+        (git-gutter-test:hunk-lines hunk))
+      (should (equal (git-gutter--hunks-header-lines git-gutter:diffinfos)
+                     '("Not committed yet" "bob" "alice"))))))
 
 (ert-deftest git-gutter:hunk-commits-format ()
   "The default format, %r, %H, %%, and a function."

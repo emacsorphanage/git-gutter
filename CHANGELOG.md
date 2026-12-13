@@ -26,6 +26,9 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   function; nil shows nothing. `git-gutter:hunk-header-date-format`
   formats the date, and the face `git-gutter:hunk-header` the lines. Only
   git is supported.
+- With an active region, the hunk popup and `git-gutter-hunk-appear-mode`
+  show all hunks that overlap the region, one after another, with the
+  commits of all of them; the overlay appears after the region.
 
 ### Changed
 

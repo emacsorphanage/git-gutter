@@ -17,25 +17,25 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   the commits after the start revision that wrote the lines it adds or
   removed the lines it deletes, newest first, one line each, and "Not
   committed yet" for changes not committed. The hunk popup shows the
-  lines before the hunk, the inline view
-  (`git-gutter:popup-hunk-inline-at-point`,
-  `git-gutter-hunk-appear-mode`) above it. git finds the commits with
+  lines before the hunk, the inline view (`git-gutter:reveal-hunk`,
+  `git-gutter-reveal-mode`) above it. git finds the commits with
   `git blame` and `git blame --reverse`, without blocking Emacs; until it
   answers, the line is "…". The new option `git-gutter:hunk-header`
   composes each line, from a format (default `"%h %s (%a, %d)"`) or a
   function; nil shows nothing. `git-gutter:hunk-header-date-format`
   formats the date, and the face `git-gutter:hunk-header` the lines. Only
   git is supported.
-- With an active region, the hunk popup and `git-gutter-hunk-appear-mode`
+- With an active region, the hunk popup and `git-gutter-reveal-mode`
   show all hunks that overlap the region, one after another, with the
   commits of all of them; the overlay appears after the region.
 - `git-gutter:pin-hunk` pins the hunk at point, or the hunks of the
-  region together; on a pinned hunk, it unpins it. A pinned hunk shows its diff
-  below it, as `git-gutter-hunk-appear-mode` shows it, also when point
-  leaves it or the window scrolls. A pin follows its hunk through edits
-  and updates, and disappears with it. `git-gutter:reveal-all-hunks`
-  shows the diff below every hunk, pinning each hunk not pinned yet on
-  its own, and `git-gutter:unpin-all-hunks` unpins them all.
+  region together, and `git-gutter:unpin-hunk` unpins them. A pinned
+  hunk shows its diff below it, as `git-gutter-reveal-mode` shows
+  it, also when point leaves it or the window scrolls. A pin follows its
+  hunk through edits and updates, and disappears with it.
+  `git-gutter:reveal-and-pin-all-hunks` shows the diff below every hunk,
+  pinning each hunk not pinned yet on its own, and
+  `git-gutter:unpin-all-hunks` unpins them all.
 
 ### Changed
 
@@ -45,12 +45,28 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 - `git-gutter:popup-hunk` shows the popup window also when point is on
   no hunk, with that line, instead of signaling "Here is not changed!!";
   the popup then shows the hunk that point moves onto.
-- `git-gutter:popup-hunk-inline-at-point` and
-  `git-gutter-hunk-appear-mode` highlight the words that changed within
-  a line, as the popup does (`diff-refine`).
-- `git-gutter-hunk-appear-mode` shows the hunk below its last line
+- `git-gutter:reveal-hunk` and `git-gutter-reveal-mode` highlight
+  the words that changed within a line, as the popup does
+  (`diff-refine`).
+- `git-gutter:reveal-hunk` replaces
+  `git-gutter:popup-hunk-inline-at-point`. It shows what
+  `git-gutter-reveal-mode` shows, below the hunk at point or the
+  hunks of the region, and it goes as there: when point leaves the hunks,
+  or the buffer is edited. Before, the hunk appeared above the line of
+  point until the next key, and SPC only closed it.
+- `git-gutter-hunk-appear-mode`, `global-git-gutter-hunk-appear-mode` and
+  `git-gutter:hunk-appear-delay`, added in 0.95.0, are renamed to
+  `git-gutter-reveal-mode`, `global-git-gutter-reveal-mode` and
+  `git-gutter:reveal-delay`, after `git-gutter:reveal-hunk`, which shows
+  the same by hand.
+- `git-gutter-reveal-mode` shows the hunk below its last line
   instead of above its first line, so the line of point stays where it
   is on the screen; only the text after the hunk moves down.
+
+### Deprecated
+
+- `git-gutter:popup-hunk-inline-at-point`: use `git-gutter:reveal-hunk`,
+  which the old name now runs.
 
 ### Removed
 

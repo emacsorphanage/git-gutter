@@ -1738,42 +1738,42 @@ showing hunk A in a window."
     (should-not (memq #'git-gutter--popup-follow post-command-hook))
     (should (equal (git-gutter-test:popup-text) "A\n"))))
 
-;; `git-gutter-hunk-appear-mode' shows the hunk at point in the buffer.
+;; `git-gutter-reveal-mode' shows the hunk at point in the buffer.
 
-(defmacro git-gutter-test:with-hunk-appear (&rest body)
+(defmacro git-gutter-test:with-reveal (&rest body)
   "Run BODY in a shown buffer with lines 1..10, three hunks and the mode on.
 The hunks are lines 2-3 (\"A\"), line 5 (\"B\") and line 8 (\"A\").
 BODY starts with point on line 1."
   (declare (indent 0))
-  `(let ((git-gutter:hunk-appear-delay 0)
-         (git-gutter--hunk-appear-timer nil))
+  `(let ((git-gutter:reveal-delay 0)
+         (git-gutter--reveal-timer nil))
      (git-gutter-test:with-lines
        (set-window-buffer nil (current-buffer))
        (setq-local git-gutter:diffinfos
                    (list (git-gutter-test:content-hunk 'modified 2 3 "A")
                          (git-gutter-test:content-hunk 'deleted 5 5 "B")
                          (git-gutter-test:content-hunk 'added 8 8 "A")))
-       (git-gutter-hunk-appear-mode 1)
+       (git-gutter-reveal-mode 1)
        (goto-char (point-min))
        (unwind-protect
            (progn ,@body)
-         (git-gutter--hunk-appear-cancel-timer)))))
+         (git-gutter--reveal-cancel-timer)))))
 
-(defun git-gutter-test:hunk-appear-state ()
+(defun git-gutter-test:reveal-state ()
   "(LINE TEXT) of the overlay that shows a hunk, or nil."
-  (let ((ov git-gutter--hunk-appear-overlay))
+  (let ((ov git-gutter--reveal-overlay))
     (when ov
       (list (line-number-at-pos (overlay-start ov))
             (substring-no-properties (overlay-get ov 'after-string))))))
 
-(defun git-gutter-test:hunk-appear-move (line)
+(defun git-gutter-test:reveal-move (line)
   (git-gutter-test:goto-line line)
-  (git-gutter--hunk-appear-post-command))
+  (git-gutter--reveal-post-command))
 
 (ert-deftest git-gutter:inline-hunk-string ()
   "The hunk in the faces of `diff-mode'."
-  (let ((text (git-gutter--inline-hunk-string
-               (git-gutter-test:content-hunk 'modified 1 1 "@@ -1 +1 @@\n-a\n+b"))))
+  (let ((text (git-gutter--inline-hunks-string
+               (list (git-gutter-test:content-hunk 'modified 1 1 "@@ -1 +1 @@\n-a\n+b")))))
     (should (equal (substring-no-properties text) "@@ -1 +1 @@\n-a\n+b\n"))
     (should (get-text-property (string-match "-a" text) 'face text))))
 
@@ -1781,9 +1781,9 @@ BODY starts with point on line 1."
   "The words that changed within a line have the faces of `diff-refine'."
   (skip-unless (bound-and-true-p diff-refine))
   (let* ((case-fold-search nil)
-         (text (git-gutter--inline-hunk-string
-                (git-gutter-test:content-hunk
-                 'modified 1 1 "@@ -1 +1 @@\n-one two three\n+one TWO three")))
+         (text (git-gutter--inline-hunks-string
+                (list (git-gutter-test:content-hunk
+                       'modified 1 1 "@@ -1 +1 @@\n-one two three\n+one TWO three"))))
          (faces (lambda (pos)
                   (let ((face (get-text-property pos 'face text)))
                     (if (listp face) face (list face))))))
@@ -1795,36 +1795,36 @@ BODY starts with point on line 1."
                       (funcall faces (string-match "three" text
                                                    (string-match "TWO" text)))))))
 
-(ert-deftest git-gutter:hunk-appear-follows-point ()
+(ert-deftest git-gutter:reveal-follows-point ()
   "The hunk appears after its last line while point is in it."
-  (git-gutter-test:with-hunk-appear
-    (git-gutter--hunk-appear-post-command)
-    (should-not (git-gutter-test:hunk-appear-state))
-    (git-gutter-test:hunk-appear-move 3)
-    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
-    (let ((ov git-gutter--hunk-appear-overlay))
-      (git-gutter-test:hunk-appear-move 2)
-      (should (eq git-gutter--hunk-appear-overlay ov)))
-    (git-gutter-test:hunk-appear-move 5)
-    (should (equal (git-gutter-test:hunk-appear-state) '(6 "B\n")))
+  (git-gutter-test:with-reveal
+    (git-gutter--reveal-post-command)
+    (should-not (git-gutter-test:reveal-state))
+    (git-gutter-test:reveal-move 3)
+    (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))
+    (let ((ov git-gutter--reveal-overlay))
+      (git-gutter-test:reveal-move 2)
+      (should (eq git-gutter--reveal-overlay ov)))
+    (git-gutter-test:reveal-move 5)
+    (should (equal (git-gutter-test:reveal-state) '(6 "B\n")))
     ;; Same content, another hunk: the overlay moves.
-    (git-gutter-test:hunk-appear-move 8)
-    (should (equal (git-gutter-test:hunk-appear-state) '(9 "A\n")))
-    (git-gutter-test:hunk-appear-move 10)
-    (should-not (git-gutter-test:hunk-appear-state))
+    (git-gutter-test:reveal-move 8)
+    (should (equal (git-gutter-test:reveal-state) '(9 "A\n")))
+    (git-gutter-test:reveal-move 10)
+    (should-not (git-gutter-test:reveal-state))
     (should-not (overlays-in (point-min) (point-max)))))
 
-(ert-deftest git-gutter:hunk-appear-end-of-file ()
+(ert-deftest git-gutter:reveal-end-of-file ()
   "After a last line without a newline, the hunk starts on a new line."
-  (git-gutter-test:with-hunk-appear
+  (git-gutter-test:with-reveal
     (goto-char (point-max))
     (delete-char -1)
     (setq git-gutter:diffinfos
           (list (git-gutter-test:content-hunk 'added 10 10 "C")))
-    (git-gutter-test:hunk-appear-move 10)
-    (should (equal (overlay-start git-gutter--hunk-appear-overlay) (point-max)))
+    (git-gutter-test:reveal-move 10)
+    (should (equal (overlay-start git-gutter--reveal-overlay) (point-max)))
     (should (equal (substring-no-properties
-                    (overlay-get git-gutter--hunk-appear-overlay 'after-string))
+                    (overlay-get git-gutter--reveal-overlay 'after-string))
                    "\nC\n"))))
 
 (defun git-gutter-test:select-lines (first last)
@@ -1835,28 +1835,28 @@ BODY starts with point on line 1."
   (end-of-line)
   (activate-mark))
 
-(ert-deftest git-gutter:hunk-appear-region ()
+(ert-deftest git-gutter:reveal-region ()
   "With an active region, the overlay shows all hunks that overlap it,
 after the region and after those hunks."
-  (git-gutter-test:with-hunk-appear
+  (git-gutter-test:with-reveal
     (let ((transient-mark-mode t))
       ;; Lines 2-5: the hunks of lines 2-3 and 5.
       (git-gutter-test:select-lines 2 5)
-      (git-gutter--hunk-appear-post-command)
-      (should (equal (git-gutter-test:hunk-appear-state) '(6 "A\nB\n")))
+      (git-gutter--reveal-post-command)
+      (should (equal (git-gutter-test:reveal-state) '(6 "A\nB\n")))
       ;; Lines 1-2 end inside the hunk of lines 2-3: below that hunk.
       (git-gutter-test:select-lines 1 2)
-      (git-gutter--hunk-appear-post-command)
-      (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
+      (git-gutter--reveal-post-command)
+      (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))
       ;; Lines 9-10: no hunk.
       (git-gutter-test:select-lines 9 10)
-      (git-gutter--hunk-appear-post-command)
-      (should-not (git-gutter-test:hunk-appear-state))
+      (git-gutter--reveal-post-command)
+      (should-not (git-gutter-test:reveal-state))
       ;; Without the region, the hunk at point.
       (deactivate-mark)
       (git-gutter-test:goto-line 8)
-      (git-gutter--hunk-appear-post-command)
-      (should (equal (git-gutter-test:hunk-appear-state) '(9 "A\n"))))))
+      (git-gutter--reveal-post-command)
+      (should (equal (git-gutter-test:reveal-state) '(9 "A\n"))))))
 
 (defun git-gutter-test:pins ()
   "(LINE TEXT) of each pin overlay, sorted by line."
@@ -1881,7 +1881,8 @@ Lines 2-3 are modified, line 5 deleted after it, line 8 added."
        ,@body)))
 
 (ert-deftest git-gutter:pin-hunk ()
-  "A pinned hunk stays below it when point leaves; toggling unpins it."
+  "A pinned hunk stays below it when point leaves; pinning it again does
+nothing; `git-gutter:unpin-hunk' unpins it."
   (git-gutter-test:with-pins
     (git-gutter-test:goto-line 3)
     (git-gutter:pin-hunk)
@@ -1889,36 +1890,57 @@ Lines 2-3 are modified, line 5 deleted after it, line 8 added."
     (git-gutter-test:goto-line 10)
     (should (equal (git-gutter-test:pins) '((4 "@@ -2,2 +2,2 @@\n-x\n+2\n"))))
     (git-gutter-test:goto-line 2)
-    (git-gutter:pin-hunk)
+    (let ((inhibit-message t))
+      (git-gutter:pin-hunk))
+    (should (= (length git-gutter--pins) 1))
+    (git-gutter:unpin-hunk)
     (should-not git-gutter--pins)
     (should-not (overlays-in (point-min) (point-max)))))
 
 (ert-deftest git-gutter:pin-region ()
-  "The hunks of the region are pinned together; toggling on any of them
-unpins them all."
+  "The hunks of the region are pinned together; unpinning one of them
+leaves the others pinned together."
   (git-gutter-test:with-pins
-    (git-gutter-test:select-lines 2 6)
+    (git-gutter-test:select-lines 2 9)
     (git-gutter:pin-hunk)
     (should-not (use-region-p))
     (should (equal (git-gutter-test:pins)
-                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n"))))
+                   '((9 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n@@ -8,0 +8 @@\n+8\n"))))
     (git-gutter-test:goto-line 5)
-    (git-gutter:pin-hunk)
-    (should-not git-gutter--pins)))
+    (git-gutter:unpin-hunk)
+    (should (equal (git-gutter-test:pins)
+                   '((9 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -8,0 +8 @@\n+8\n"))))))
 
-(ert-deftest git-gutter:reveal-all-hunks ()
+(ert-deftest git-gutter:pin-region-over-pinned-and-unpinned ()
+  "A region over pinned and unpinned hunks pins them together; the hunks
+left in an earlier pin stay pinned; unpinning the region unpins exactly
+its hunks."
+  (git-gutter-test:with-pins
+    (git-gutter-test:select-lines 2 6)
+    (git-gutter:pin-hunk)
+    ;; Lines 5-8: the hunk of line 5, pinned, and of line 8, not pinned.
+    (git-gutter-test:select-lines 5 8)
+    (git-gutter:pin-hunk)
+    (should (equal (git-gutter-test:pins)
+                   '((4 "@@ -2,2 +2,2 @@\n-x\n+2\n")
+                     (9 "@@ -6 +5,0 @@\n-y\n@@ -8,0 +8 @@\n+8\n"))))
+    (git-gutter-test:select-lines 3 5)
+    (git-gutter:unpin-hunk)
+    (should (equal (git-gutter-test:pins) '((9 "@@ -8,0 +8 @@\n+8\n"))))))
+
+(ert-deftest git-gutter:reveal-and-pin-all-hunks ()
   "Pin every hunk not pinned yet on its own, keep the pins that exist, and
 unpin them all."
   (git-gutter-test:with-pins
     ;; The hunks of lines 2-3 and 5 together.
     (git-gutter-test:select-lines 2 6)
     (git-gutter:pin-hunk)
-    (git-gutter:reveal-all-hunks)
+    (git-gutter:reveal-and-pin-all-hunks)
     (should (equal (git-gutter-test:pins)
                    '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n")
                      (9 "@@ -8,0 +8 @@\n+8\n"))))
     ;; Again: nothing changes.
-    (git-gutter:reveal-all-hunks)
+    (git-gutter:reveal-and-pin-all-hunks)
     (should (= (length git-gutter--pins) 2))
     (git-gutter:unpin-all-hunks)
     (should-not git-gutter--pins)
@@ -1943,64 +1965,109 @@ disappears with its hunk."
     (should-not git-gutter--pins)
     (should-not (overlays-in (point-min) (point-max)))))
 
-(ert-deftest git-gutter:pin-hunk-appear ()
-  "`git-gutter-hunk-appear-mode' does not show a pinned hunk again."
+(ert-deftest git-gutter:pin-reveal ()
+  "`git-gutter-reveal-mode' does not show a pinned hunk again."
   (git-gutter-test:with-pins
-    (let ((git-gutter:hunk-appear-delay 0))
-      (git-gutter-hunk-appear-mode 1)
+    (let ((git-gutter:reveal-delay 0))
+      (git-gutter-reveal-mode 1)
       (git-gutter-test:goto-line 2)
-      (git-gutter--hunk-appear-post-command)
-      (should git-gutter--hunk-appear-overlay)
+      (git-gutter--reveal-post-command)
+      (should git-gutter--reveal-overlay)
       (git-gutter:pin-hunk)
-      (should-not git-gutter--hunk-appear-overlay)
+      (should-not git-gutter--reveal-overlay)
       (should (= (length (overlays-in (point-min) (point-max))) 1))
-      (git-gutter:pin-hunk)
-      (should git-gutter--hunk-appear-overlay)
-      (git-gutter-hunk-appear-mode -1))))
+      (git-gutter:unpin-hunk)
+      (should git-gutter--reveal-overlay)
+      (git-gutter-reveal-mode -1))))
 
-(ert-deftest git-gutter:hunk-appear-delay ()
-  "With a delay, the idle timer shows the hunk."
-  (git-gutter-test:with-hunk-appear
-    (let ((git-gutter:hunk-appear-delay 0.5))
-      (git-gutter-test:hunk-appear-move 2)
-      (should-not (git-gutter-test:hunk-appear-state))
-      (should (timerp git-gutter--hunk-appear-timer))
-      (git-gutter--hunk-appear-timer-function (current-buffer))
-      (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))
-      ;; Off every hunk before the timer fires: no timer, no hunk.
-      (git-gutter-test:hunk-appear-move 5)
-      (git-gutter-test:hunk-appear-move 10)
-      (should-not git-gutter--hunk-appear-timer)
-      (should-not (git-gutter-test:hunk-appear-state)))))
-
-(ert-deftest git-gutter:hunk-appear-hidden-while-editing ()
-  "An edit hides the hunk; the next command shows it again."
-  (git-gutter-test:with-hunk-appear
-    (git-gutter-test:hunk-appear-move 2)
-    (should (git-gutter-test:hunk-appear-state))
+(ert-deftest git-gutter:reveal-hunk ()
+  "Without the mode, `git-gutter:reveal-hunk' shows what the mode shows,
+and it goes as there: when point leaves the hunk, or on an edit."
+  (git-gutter-test:with-pins
+    (should-not git-gutter-reveal-mode)
+    (git-gutter-test:goto-line 2)
+    (git-gutter:reveal-hunk)
+    (should (equal (git-gutter-test:reveal-state) '(4 "@@ -2,2 +2,2 @@\n-x\n+2\n")))
+    (should (memq #'git-gutter--reveal-post-command post-command-hook))
+    ;; Within the hunk: it stays.
+    (git-gutter-test:goto-line 3)
+    (git-gutter--reveal-post-command)
+    (should (git-gutter-test:reveal-state))
+    ;; On another hunk: it goes, and the next hunk does not appear.
+    (git-gutter-test:goto-line 8)
+    (git-gutter--reveal-post-command)
+    (should-not (git-gutter-test:reveal-state))
+    (should-not (memq #'git-gutter--reveal-post-command post-command-hook))
+    ;; An edit.
+    (git-gutter:reveal-hunk)
+    (should (git-gutter-test:reveal-state))
     (insert "x")
-    (should-not (git-gutter-test:hunk-appear-state))
-    (git-gutter--hunk-appear-post-command)
-    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A\n")))))
+    (should-not (git-gutter-test:reveal-state))
+    (should-not (memq #'git-gutter--reveal-after-change after-change-functions))))
 
-(ert-deftest git-gutter:hunk-appear-update ()
+(ert-deftest git-gutter:reveal-hunk-region-and-pin ()
+  "`git-gutter:reveal-hunk' shows the hunks of the region; pinning keeps
+them, in place of the revealed diff."
+  (git-gutter-test:with-pins
+    (git-gutter-test:select-lines 2 5)
+    (git-gutter:reveal-hunk)
+    (should (equal (git-gutter-test:reveal-state)
+                   '(6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n")))
+    (git-gutter:pin-hunk)
+    (should-not git-gutter--reveal-overlay)
+    (should (equal (git-gutter-test:pins)
+                   '((6 "@@ -2,2 +2,2 @@\n-x\n+2\n@@ -6 +5,0 @@\n-y\n"))))
+    (should (= (length (overlays-in (point-min) (point-max))) 1))))
+
+(ert-deftest git-gutter:popup-hunk-inline-at-point-obsolete ()
+  "The old name runs `git-gutter:reveal-hunk'."
+  (should (eq (indirect-function 'git-gutter:popup-hunk-inline-at-point)
+              (indirect-function 'git-gutter:reveal-hunk)))
+  (should (get 'git-gutter:popup-hunk-inline-at-point 'byte-obsolete-info)))
+
+(ert-deftest git-gutter:reveal-delay ()
+  "With a delay, the idle timer shows the hunk."
+  (git-gutter-test:with-reveal
+    (let ((git-gutter:reveal-delay 0.5))
+      (git-gutter-test:reveal-move 2)
+      (should-not (git-gutter-test:reveal-state))
+      (should (timerp git-gutter--reveal-timer))
+      (git-gutter--reveal-timer-function (current-buffer))
+      (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))
+      ;; Off every hunk before the timer fires: no timer, no hunk.
+      (git-gutter-test:reveal-move 5)
+      (git-gutter-test:reveal-move 10)
+      (should-not git-gutter--reveal-timer)
+      (should-not (git-gutter-test:reveal-state)))))
+
+(ert-deftest git-gutter:reveal-hidden-while-editing ()
+  "An edit hides the hunk; the next command shows it again."
+  (git-gutter-test:with-reveal
+    (git-gutter-test:reveal-move 2)
+    (should (git-gutter-test:reveal-state))
+    (insert "x")
+    (should-not (git-gutter-test:reveal-state))
+    (git-gutter--reveal-post-command)
+    (should (equal (git-gutter-test:reveal-state) '(4 "A\n")))))
+
+(ert-deftest git-gutter:reveal-update ()
   "An update shows the new hunk at point, and clearing the gutter hides it."
-  (git-gutter-test:with-hunk-appear
-    (git-gutter-test:hunk-appear-move 2)
+  (git-gutter-test:with-reveal
+    (git-gutter-test:reveal-move 2)
     (git-gutter:update-diffinfo
      (list (git-gutter-test:content-hunk 'modified 2 3 "A2")))
-    (should (equal (git-gutter-test:hunk-appear-state) '(4 "A2\n")))
+    (should (equal (git-gutter-test:reveal-state) '(4 "A2\n")))
     (git-gutter:clear-gutter)
-    (should-not (git-gutter-test:hunk-appear-state))))
+    (should-not (git-gutter-test:reveal-state))))
 
-(ert-deftest git-gutter:hunk-appear-mode-off ()
+(ert-deftest git-gutter:reveal-mode-off ()
   "Turning the mode off removes the hunk and the hooks."
-  (git-gutter-test:with-hunk-appear
-    (git-gutter-test:hunk-appear-move 2)
-    (git-gutter-hunk-appear-mode -1)
-    (should-not (git-gutter-test:hunk-appear-state))
+  (git-gutter-test:with-reveal
+    (git-gutter-test:reveal-move 2)
+    (git-gutter-reveal-mode -1)
+    (should-not (git-gutter-test:reveal-state))
     (should-not (overlays-in (point-min) (point-max)))
-    (should-not (memq #'git-gutter--hunk-appear-post-command post-command-hook))))
+    (should-not (memq #'git-gutter--reveal-post-command post-command-hook))))
 
 ;; `git-gutter:hunk-header' lists the commits that made a hunk.
 
@@ -2164,26 +2231,26 @@ finds in HEAD is not listed as not committed."
                           'git-gutter:hunk-header))
               (should-not header-line-format)))
         (kill-buffer git-gutter:popup-buffer))
-      (let ((text (git-gutter--inline-hunk-string hunk)))
+      (let ((text (git-gutter--inline-hunks-string (list hunk))))
         (should (string-match-p "\\`[0-9a-f]\\{7\\} bob (Bob, 2026-02-01)\n@@ -5 \\+4,0 @@"
                                 (substring-no-properties text)))
         (should (eq (get-text-property 0 'face text) 'git-gutter:hunk-header))))))
 
-(ert-deftest git-gutter:hunk-commits-hunk-appear ()
-  "The overlay of `git-gutter-hunk-appear-mode' shows the commits when git answers."
+(ert-deftest git-gutter:hunk-commits-reveal ()
+  "The overlay of `git-gutter-reveal-mode' shows the commits when git answers."
   (git-gutter-test:with-history
-    (let ((git-gutter:hunk-appear-delay 0))
-      (git-gutter-hunk-appear-mode 1)
+    (let ((git-gutter:reveal-delay 0))
+      (git-gutter-reveal-mode 1)
       (goto-char (point-min))
       (forward-line 1)
-      (git-gutter--hunk-appear-post-command)
-      (should (string-prefix-p "…\n" (overlay-get git-gutter--hunk-appear-overlay
+      (git-gutter--reveal-post-command)
+      (should (string-prefix-p "…\n" (overlay-get git-gutter--reveal-overlay
                                                  'after-string)))
       (git-gutter-test:hunk-lines (car git-gutter:diffinfos))
       (should (string-match-p "\\`[0-9a-f]\\{7\\} bob .*\n[0-9a-f]\\{7\\} alice "
-                              (overlay-get git-gutter--hunk-appear-overlay
+                              (overlay-get git-gutter--reveal-overlay
                                            'after-string)))
-      (git-gutter-hunk-appear-mode -1))))
+      (git-gutter-reveal-mode -1))))
 
 (ert-deftest git-gutter:hunk-commits-cache ()
   "The line tables are built once.  A full update keeps them; an edit

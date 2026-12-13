@@ -168,7 +168,7 @@ Staged signs are shown only for git, and only when
   "Face of staged")
 
 (defface git-gutter:hunk-header
-  '((t (:inherit diff-file-header)))
+  '((t (:inherit diff-hunk-header)))
   "Face of the lines that list the commits of a hunk.
 See `git-gutter:hunk-header'.")
 

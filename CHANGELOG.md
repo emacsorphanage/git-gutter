@@ -65,6 +65,9 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 - `git-gutter-reveal-mode` shows the hunk below its last line
   instead of above its first line, so the line of point stays where it
   is on the screen; only the text after the hunk moves down.
+- The hunk popup shows no cursor while its window is not selected: the
+  hollow cursor covered its first character. Selected, it shows the
+  cursor as usual.
 
 ### Deprecated
 

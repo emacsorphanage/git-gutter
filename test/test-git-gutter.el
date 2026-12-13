@@ -1626,6 +1626,8 @@ showing hunk A in a window."
     (should (get-buffer-window git-gutter:popup-buffer))
     (should (memq #'git-gutter--popup-follow post-command-hook))
     (should (equal (git-gutter-test:popup-text) "A\n"))
+    (should-not (buffer-local-value 'cursor-in-non-selected-windows
+                                    (get-buffer git-gutter:popup-buffer)))
     (git-gutter-test:goto-line 6)
     (git-gutter--popup-follow)
     (should (equal (git-gutter-test:popup-text) "B\n"))
@@ -1679,6 +1681,7 @@ showing hunk A in a window."
     (with-current-buffer git-gutter:popup-buffer
       (should (derived-mode-p 'diff-mode))
       (should buffer-read-only)
+      (should-not cursor-in-non-selected-windows)
       (font-lock-ensure)
       (should (eq (get-text-property 3 'face) 'font-lock-comment-face)))
     (should (get-buffer-window git-gutter:popup-buffer))

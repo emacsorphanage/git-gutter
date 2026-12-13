@@ -1713,6 +1713,16 @@ hunks only when it changes.")
 (defun git-gutter--hunks-content (hunks)
   (mapconcat #'git-gutter-hunk-content hunks "\n"))
 
+(defun git-gutter--popup-mode ()
+  "Turn on `diff-mode' in the popup buffer, and set its look.
+No header line, and no cursor while its window is not selected: the
+popup is a view of the hunk at point in another window, and a hollow
+cursor would hide its first character.  `diff-mode' resets local
+variables, so this runs at each redraw."
+  (diff-mode)
+  (setq header-line-format nil
+        cursor-in-non-selected-windows nil))
+
 (defun git-gutter:update-popuped-buffer (diffinfo)
   "Show the hunk DIFFINFO in the popup buffer, and return the buffer."
   (git-gutter--update-popup (list diffinfo)))
@@ -1734,8 +1744,7 @@ The lines of `git-gutter:hunk-header' come first."
       (dolist (hunk hunks)
         (insert (git-gutter-hunk-content hunk) "\n"))
       (goto-char (point-min))
-      (diff-mode)
-      (setq header-line-format nil)
+      (git-gutter--popup-mode)
       (view-mode +1)
       (setq git-gutter--popup-source source
             git-gutter--popup-hunks hunks
@@ -1755,8 +1764,7 @@ Return the popup buffer."
     (erase-buffer)
     (insert git-gutter--popup-hint "\n")
     (goto-char (point-min))
-    (diff-mode)
-    (setq header-line-format nil)
+    (git-gutter--popup-mode)
     (view-mode +1)
     (setq git-gutter--popup-hunks nil
           git-gutter--popup-content nil)

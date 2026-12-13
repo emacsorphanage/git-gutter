@@ -11,6 +11,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+## [0.95.0] - 2026-12-13
+
 ### Added
 
 - The buffer shown by `git-gutter:popup-hunk` follows point: while a
@@ -255,7 +257,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `when-let`, obsolete since Emacs 31.1
   ([#236](https://github.com/emacsorphanage/git-gutter/pull/236)).
 
-[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.94.6...HEAD
+[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.95.0...HEAD
+[0.95.0]: https://github.com/alberti42/fork-git-gutter/compare/0.94.6...0.95.0
 [0.94.6]: https://github.com/alberti42/fork-git-gutter/compare/0.94.5...0.94.6
 [0.94.5]: https://github.com/alberti42/fork-git-gutter/compare/0.94.4...0.94.5
 [0.94.4]: https://github.com/alberti42/fork-git-gutter/compare/0.94.3...0.94.4

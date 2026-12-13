@@ -220,22 +220,32 @@ Update git-gutter information of buffers in all visible window.
 ;; If you enable git-gutter-mode for some modes
 (add-hook 'ruby-mode-hook 'git-gutter-mode)
 
-(global-set-key (kbd "C-x C-g") 'git-gutter)
-(global-set-key (kbd "C-x v =") 'git-gutter:popup-hunk)
+;; Update the signs
+(global-set-key (kbd "C-c v g") #'git-gutter)
 
 ;; Jump to next/previous hunk
-(global-set-key (kbd "C-x p") 'git-gutter:previous-hunk)
-(global-set-key (kbd "C-x n") 'git-gutter:next-hunk)
+(global-set-key (kbd "C-c v n") #'git-gutter:next-hunk)
+(global-set-key (kbd "C-c v p") #'git-gutter:previous-hunk)
 
-;; Stage current hunk
-(global-set-key (kbd "C-x v s") 'git-gutter:stage-hunk)
+;; Show the hunk at point: in a popup window, or below the hunk
+(global-set-key (kbd "C-c v P") #'git-gutter:popup-hunk)
+(global-set-key (kbd "C-c v r") #'git-gutter:reveal-hunk)
+;; Or show it whenever point is on a hunk (a minor mode)
+(global-set-key (kbd "C-c v R") #'git-gutter-reveal-mode)
 
-;; Revert current hunk
-(global-set-key (kbd "C-x v r") 'git-gutter:revert-hunk)
+;; Keep the hunk shown below it, or stop
+(global-set-key (kbd "C-c v i") #'git-gutter:pin-hunk)
+(global-set-key (kbd "C-c v I") #'git-gutter:unpin-hunk)
 
-;; Mark current hunk
-(global-set-key (kbd "C-x v SPC") #'git-gutter:mark-hunk)
+;; Stage, revert (kill) and mark the current hunk
+(global-set-key (kbd "C-c v s") #'git-gutter:stage-hunk)
+(global-set-key (kbd "C-c v K") #'git-gutter:revert-hunk)
+(global-set-key (kbd "C-c v SPC") #'git-gutter:mark-hunk)
 ```
+
+The keys use the prefix `C-c v`: Emacs reserves `C-c` followed by a letter
+for users. Keys under `C-x`, such as `C-x v =` (`vc-diff`) or `C-x n`
+(narrowing), would replace commands of Emacs itself.
 
 ## Directory-local variables
 

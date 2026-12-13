@@ -1374,22 +1374,46 @@ line after it."
 (defvar git-gutter--commit-info (make-hash-table :test #'equal)
   "Plists of `git-gutter:hunk-header' by full commit hash.")
 
-(defvar-local git-gutter--hunk-commits nil
-  "Hash table from the key of a hunk to the commits that made it, or nil.
-A value is a list of full commit hashes, newest first, and the symbol
-`uncommitted', or the symbol `pending' while git runs.  It is cleared
-when HEAD moves; see `git-gutter--check-head'.")
+(cl-defstruct (git-gutter--blame (:constructor git-gutter--make-blame))
+  "A line table of `git-gutter:hunk-header'.
+KEY says for which state it was built.  LINES is a vector indexed by line
+number (index 0 is unused).  DIRTY is non-nil if the buffer differed from
+HEAD when the table was built."
+  key lines dirty)
+
+(defvar-local git-gutter--blame-new nil
+  "The commit of each line of the buffer, a `git-gutter--blame', or nil.
+An element is the hash of the commit after the start revision that
+wrote the line, `uncommitted', or nil for a line from the start revision
+or before.")
+
+(defvar-local git-gutter--blame-old nil
+  "The commit that removed each line of the start revision, or nil.
+A `git-gutter--blame'; an element is the hash of the commit after the
+start revision that removed the line, `head' for a line still in HEAD,
+or nil.")
+
+(defvar-local git-gutter--blame-running nil
+  "The keys of the line tables being built, (NEW-KEY . OLD-KEY).")
+
+(defvar-local git-gutter--blame-timer nil
+  "Idle timer that builds `git-gutter--blame-new' after an edit, or nil.")
 
 (defvar-local git-gutter--hunk-commits-head nil
-  "The hash of HEAD when `git-gutter--hunk-commits' was filled, or nil.")
+  "The hash of HEAD, read at each full update, or nil.")
 
-(defvar-local git-gutter--hunk-commits-generation 0
-  "Number of moves of HEAD; results of git started before the last are dropped.")
+(defvar-local git-gutter--head-running nil
+  "Non-nil while `git-gutter--check-head' waits for git.
+The symbol `again' if it must read HEAD once more after that.")
 
-(defun git-gutter--hunk-key (hunk)
-  (list git-gutter:start-revision (git-gutter-hunk-type hunk)
-        (git-gutter-hunk-start-line hunk) (git-gutter-hunk-end-line hunk)
-        (git-gutter-hunk-content hunk)))
+(defun git-gutter--blame-new-key ()
+  "The state `git-gutter--blame-new' must have been built for."
+  (list git-gutter:start-revision git-gutter--hunk-commits-head
+        (buffer-chars-modified-tick) (buffer-modified-p)))
+
+(defun git-gutter--blame-old-key ()
+  "The state `git-gutter--blame-old' must have been built for."
+  (list git-gutter:start-revision git-gutter--hunk-commits-head))
 
 (defun git-gutter--git-async (args input callback)
   "Run git with ARGS, and call CALLBACK with its output, or nil if it fails.
@@ -1431,17 +1455,19 @@ the same directory; a sentinel runs in whatever buffer is current."
         (process-send-eof proc)))
     proc))
 
-(defun git-gutter--blame-commits (output)
-  "The commit hashes in OUTPUT of `git blame --porcelain', boundary commits too.
-Return (COMMITS . BOUNDARY): the hashes, and those marked as boundary."
-  (let (commits boundary last)
+(defun git-gutter--parse-blame (output)
+  "The commit of each line in OUTPUT of `git blame --porcelain'.
+Return (LINES . BOUNDARY): LINES is a list of (LINE . HASH), where LINE
+is the line number in the file that was blamed; BOUNDARY lists the
+hashes marked as boundary."
+  (let (lines boundary last)
     (dolist (line (split-string output "\n"))
-      (cond ((string-match "\\`\\([0-9a-f]\\{40,\\}\\) [0-9]+ [0-9]+" line)
+      (cond ((string-match "\\`\\([0-9a-f]\\{40,\\}\\) [0-9]+ \\([0-9]+\\)" line)
              (setq last (match-string 1 line))
-             (cl-pushnew last commits :test #'equal))
+             (push (cons (string-to-number (match-string 2 line)) last) lines))
             ((string= line "boundary")
              (cl-pushnew last boundary :test #'equal))))
-    (cons commits boundary)))
+    (cons lines boundary)))
 
 (defun git-gutter--uncommitted-hash-p (hash)
   (string-match-p "\\`0+\\'" hash))
@@ -1469,111 +1495,165 @@ Return (COMMITS . BOUNDARY): the hashes, and those marked as boundary."
                           git-gutter--commit-info)))))
          (funcall callback))))))
 
-(defun git-gutter--find-hunk-commits (hunk)
-  "Find the commits that made HUNK, with git, without waiting for it.
-They are the commits after `git-gutter:start-revision' that wrote the
-lines HUNK adds, found with `git blame' on the buffer's text, and those
-that removed the lines it deletes: `git blame --reverse' gives the last
-commit that had a line, and the next commit that changed the file
-removed it.  Store them in `git-gutter--hunk-commits', then show them
-where the hunk is shown."
-  (let* ((buffer (current-buffer))
-         (generation git-gutter--hunk-commits-generation)
-         (table git-gutter--hunk-commits)
-         (key (git-gutter--hunk-key hunk))
-         (revision git-gutter:start-revision)
-         (file (file-name-nondirectory (git-gutter:base-file)))
-         (type (git-gutter-hunk-type hunk))
-         (old (git-gutter:read-hunk-header (git-gutter-hunk-content hunk)))
-         (old-start (nth 0 old))
-         (old-count (or (nth 1 old) 0))
-         (commits nil)
-         (uncommitted nil))
-    (puthash key 'pending table)
+(defun git-gutter--blame-vector (pairs)
+  "A vector with the HASH of each (LINE . HASH) in PAIRS at index LINE."
+  (let ((lines (make-vector (1+ (apply #'max 0 (mapcar #'car pairs))) nil)))
+    (dolist (pair pairs)
+      (aset lines (car pair) (cdr pair)))
+    lines))
+
+(defun git-gutter--build-blame-new ()
+  "Build `git-gutter--blame-new', without waiting for git.
+`git blame' runs on the buffer's text; `git diff --quiet' says whether
+the file differs from HEAD."
+  (let ((key (git-gutter--blame-new-key))
+        (file (file-name-nondirectory (git-gutter:base-file)))
+        (modified (buffer-modified-p)))
+    (setcar git-gutter--blame-running key)
+    (git-gutter--git-async
+     (list "blame" "--porcelain" "--contents" "-"
+           (concat git-gutter:start-revision "..") "--" file)
+     (current-buffer)
+     (lambda (output)
+       (let* ((found (and output (git-gutter--parse-blame output)))
+              (pairs (mapcar (lambda (pair)
+                               (cons (car pair)
+                                     (cond ((git-gutter--uncommitted-hash-p (cdr pair))
+                                            'uncommitted)
+                                           ((member (cdr pair) (cdr found)) nil)
+                                           (t (cdr pair)))))
+                             (car found))))
+         ;; `git diff --quiet' fails if the file differs from HEAD.
+         (git-gutter--git-async
+          (list "diff" "--quiet" "HEAD" "--" file) nil
+          (lambda (clean)
+            (git-gutter--read-commit-info
+             (delete-dups (cl-remove-if-not #'stringp (mapcar #'cdr pairs)))
+             (lambda ()
+               (setq git-gutter--blame-new
+                     (git-gutter--make-blame
+                      :key key :lines (git-gutter--blame-vector pairs)
+                      :dirty (or modified (not clean))))
+               (setcar git-gutter--blame-running nil)
+               (git-gutter--show-hunk-commits-again))))))))))
+
+(defun git-gutter--build-blame-old ()
+  "Build `git-gutter--blame-old', without waiting for git.
+`git blame --reverse' gives the last commit that had each line of the
+start revision; the next commit that changed the file removed it."
+  (let ((key (git-gutter--blame-old-key))
+        (head git-gutter--hunk-commits-head)
+        (file (file-name-nondirectory (git-gutter:base-file)))
+        (removers (make-hash-table :test #'equal)))
+    (setcdr git-gutter--blame-running key)
     (cl-labels
-        ((add (hash)
-           (if (git-gutter--uncommitted-hash-p hash)
-               (setq uncommitted t)
-             (cl-pushnew hash commits :test #'equal)))
-         (finish ()
-           (git-gutter--read-commit-info
-            commits
-            (lambda ()
-              (let ((sorted
-                     (sort (copy-sequence commits)
+        ((finish (lasts)
+           (let ((pairs (mapcar (lambda (pair)
+                                  (cons (car pair)
+                                        (if (equal (cdr pair) head)
+                                            'head
+                                          (gethash (cdr pair) removers))))
+                                lasts)))
+             (git-gutter--read-commit-info
+              (delete-dups (cl-remove-if-not #'stringp (mapcar #'cdr pairs)))
+              (lambda ()
+                (setq git-gutter--blame-old
+                      (git-gutter--make-blame
+                       :key key :lines (git-gutter--blame-vector pairs)))
+                (setcdr git-gutter--blame-running nil)
+                (git-gutter--show-hunk-commits-again)))))
+         (find-removers (todo lasts)
+           ;; TODO: the last commits whose remover is not known yet.
+           (if (null todo)
+               (finish lasts)
+             (git-gutter--git-async
+              (list "rev-list" "--ancestry-path" "--reverse"
+                    (concat (car todo) "..HEAD") "--" file)
+              nil
+              (lambda (output)
+                (when (and output (string-match "\\`[0-9a-f]+" output))
+                  (puthash (car todo) (match-string 0 output) removers))
+                (find-removers (cdr todo) lasts))))))
+      (git-gutter--git-async
+       (list "blame" "--porcelain" "--reverse"
+             (concat git-gutter:start-revision "..HEAD") "--" file)
+       nil
+       (lambda (output)
+         (let ((lasts (and output (car (git-gutter--parse-blame output)))))
+           (find-removers (remove head (delete-dups (mapcar #'cdr lasts)))
+                          lasts)))))))
+
+(defun git-gutter--blame-timer-function (buffer)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq git-gutter--blame-timer nil)
+      (git-gutter--ensure-blame t))))
+
+(defun git-gutter--ensure-blame (&optional now)
+  "Start building the line tables that do not fit the current state.
+A table is built only if none is being built.  After an edit, the table
+of the buffer's lines is built only once Emacs has been idle for the
+live update interval, unless NOW is non-nil.  Return non-nil if both
+tables fit."
+  (unless git-gutter--blame-running
+    (setq git-gutter--blame-running (cons nil nil)))
+  (if (null git-gutter--hunk-commits-head)
+      ;; The keys contain HEAD.
+      (progn (git-gutter--check-head) nil)
+    (let ((new-ok (equal (and git-gutter--blame-new
+                              (git-gutter--blame-key git-gutter--blame-new))
+                         (git-gutter--blame-new-key)))
+          (old-ok (equal (and git-gutter--blame-old
+                              (git-gutter--blame-key git-gutter--blame-old))
+                         (git-gutter--blame-old-key))))
+      (when (and (not old-ok) (null (cdr git-gutter--blame-running)))
+        (git-gutter--build-blame-old))
+      (when (and (not new-ok) (null (car git-gutter--blame-running)))
+        (if (or now
+                (null git-gutter--blame-new)
+                ;; Only the text has changed: the user may be typing.
+                (not (equal (butlast (git-gutter--blame-key git-gutter--blame-new) 2)
+                            (butlast (git-gutter--blame-new-key) 2))))
+            (git-gutter--build-blame-new)
+          (unless git-gutter--blame-timer
+            (setq git-gutter--blame-timer
+                  (run-with-idle-timer (or (git-gutter:live-update-interval) 0.25) nil
+                                       #'git-gutter--blame-timer-function
+                                       (current-buffer))))))
+      (and new-ok old-ok))))
+
+(defun git-gutter--hunk-commits (hunk &optional now)
+  "The commits that made HUNK, or `pending' while the line tables are built.
+They are the commits after `git-gutter:start-revision' that wrote the
+lines HUNK adds, or removed the lines it deletes, newest first;
+`uncommitted' stands for changes not committed.  NOW is passed to
+`git-gutter--ensure-blame'."
+  (if (not (git-gutter--ensure-blame now))
+      'pending
+    (let* ((new (git-gutter--blame-lines git-gutter--blame-new))
+           (old (git-gutter--blame-lines git-gutter--blame-old))
+           (header (git-gutter:read-hunk-header (git-gutter-hunk-content hunk)))
+           (old-start (nth 0 header))
+           (old-count (or (nth 1 header) 0))
+           (dirty (git-gutter--blame-dirty git-gutter--blame-new))
+           (found nil))
+      (cl-flet ((add (commit)
+                  (pcase commit
+                    ('head (when dirty (cl-pushnew 'uncommitted found)))
+                    ((pred identity) (cl-pushnew commit found :test #'equal))))
+                (line (lines n) (and (< 0 n (length lines)) (aref lines n))))
+        (unless (eq (git-gutter-hunk-type hunk) 'deleted)
+          (cl-loop for n from (git-gutter-hunk-start-line hunk)
+                   to (git-gutter-hunk-end-line hunk)
+                   do (add (line new n))))
+        (cl-loop for n from old-start below (+ old-start old-count)
+                 do (add (line old n))))
+      (let ((commits (sort (delq 'uncommitted (copy-sequence found))
                            (lambda (a b)
                              (time-less-p
                               (plist-get (gethash b git-gutter--commit-info) :date)
                               (plist-get (gethash a git-gutter--commit-info) :date))))))
-                (when (and (buffer-live-p buffer)
-                           (= generation (buffer-local-value
-                                          'git-gutter--hunk-commits-generation buffer)))
-                  (puthash key (if uncommitted (cons 'uncommitted sorted) sorted) table)
-                  (with-current-buffer buffer
-                    (git-gutter--hunk-commits-found hunk)))))))
-         (deleting-commits (lasts head dirty)
-           ;; LASTS: the last commits that had a deleted line.  A line
-           ;; still in HEAD was deleted after HEAD, if the file differs
-           ;; from HEAD; otherwise `git blame' aligned the lines
-           ;; differently from the diff, and no commit removed the line.
-           (if (null lasts)
-               (finish)
-             (let ((last (car lasts)))
-               (if (equal last head)
-                   (progn (when dirty (setq uncommitted t))
-                          (deleting-commits (cdr lasts) head dirty))
-                 (git-gutter--git-async
-                  (list "rev-list" "--ancestry-path" "--reverse"
-                        (concat last "..HEAD") "--" file)
-                  nil
-                  (lambda (output)
-                    (when (and output (string-match "\\`[0-9a-f]+" output))
-                      (add (match-string 0 output)))
-                    (deleting-commits (cdr lasts) head dirty)))))))
-         (deleted-lines ()
-           (if (zerop old-count)
-               (finish)
-             (git-gutter--git-async
-              (list "rev-parse" "HEAD") nil
-              (lambda (output)
-                (if (not output)
-                    (finish)
-                  (let ((head (car (split-string output))))
-                    (git-gutter--git-async
-                     (list "blame" "--porcelain" "--reverse"
-                           (concat revision "..HEAD")
-                           "-L" (format "%d,+%d" old-start old-count) "--" file)
-                     nil
-                     (lambda (output)
-                       (let ((lasts (and output
-                                         (car (git-gutter--blame-commits output)))))
-                         (if (not (member head lasts))
-                             (deleting-commits lasts head nil)
-                           ;; `git diff --quiet' fails if the file differs.
-                           (git-gutter--git-async
-                            (list "diff" "--quiet" "HEAD" "--" file) nil
-                            (lambda (clean)
-                              (deleting-commits
-                               lasts head
-                               (or (not clean)
-                                   (and (buffer-live-p buffer)
-                                        (buffer-modified-p buffer))))))))))))))))
-         (added-lines ()
-           (if (eq type 'deleted)
-               (deleted-lines)
-             (git-gutter--git-async
-              (list "blame" "--porcelain" "--contents" "-" (concat revision "..")
-                    "-L" (format "%d,%d" (git-gutter-hunk-start-line hunk)
-                                 (git-gutter-hunk-end-line hunk))
-                    "--" file)
-              buffer
-              (lambda (output)
-                (when output
-                  (let ((found (git-gutter--blame-commits output)))
-                    (mapc #'add (cl-set-difference (car found) (cdr found)
-                                                   :test #'equal))))
-                (deleted-lines))))))
-      (added-lines))))
+        (if (memq 'uncommitted found) (cons 'uncommitted commits) commits)))))
 
 (defun git-gutter--format-commit (hash)
   "The line of `git-gutter:hunk-header' for the commit HASH, or nil."
@@ -1601,25 +1681,18 @@ where the hunk is shown."
          (message "git-gutter:hunk-header: %s" (error-message-string err))
          nil)))))
 
-(defun git-gutter--hunk-header-lines (hunk)
+(defun git-gutter--hunk-header-lines (hunk &optional now)
   "The lines of `git-gutter:hunk-header' for HUNK, or nil.
-While git looks for the commits, the only line is \"…\"; this function
-starts git if the commits are not known yet."
+While git builds the line tables, the only line is \"…\".  NOW is passed
+to `git-gutter--ensure-blame'."
   (when (and git-gutter:hunk-header
              (git-gutter:revision-set-p)
              (eq git-gutter:vcs-type 'git)
              (not (eq (git-gutter-hunk-type hunk) 'staged)))
-    (unless git-gutter--hunk-commits
-      (setq git-gutter--hunk-commits (make-hash-table :test #'equal)))
-    (let ((commits (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits)))
-      (cond ((eq commits 'pending) (list "…"))
-            ((and (null commits)
-                  (eq (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits
-                               'absent)
-                      'absent))
-             (git-gutter--find-hunk-commits hunk)
-             (list "…"))
-            (t (delq nil (mapcar #'git-gutter--format-commit commits)))))))
+    (let ((commits (git-gutter--hunk-commits hunk now)))
+      (if (eq commits 'pending)
+          (list "…")
+        (delq nil (mapcar #'git-gutter--format-commit commits))))))
 
 (defvar git-gutter--popup-source nil
   "The buffer whose hunk the popup buffer shows.")
@@ -1739,10 +1812,9 @@ The lines of `git-gutter:hunk-header' come first."
   (interactive)
   (when-let* ((diffinfo (git-gutter:search-here-diffinfo git-gutter:diffinfos)))
     ;; The hunk stays until the next key: wait a moment for its commits.
-    (when (equal (git-gutter--hunk-header-lines diffinfo) '("…"))
+    (when (equal (git-gutter--hunk-header-lines diffinfo t) '("…"))
       (with-timeout (2)
-        (while (eq (gethash (git-gutter--hunk-key diffinfo) git-gutter--hunk-commits)
-                   'pending)
+        (while (eq (git-gutter--hunk-commits diffinfo t) 'pending)
           (accept-process-output nil 0.05))))
     (momentary-string-display (git-gutter--inline-hunk-string diffinfo)
                               (line-beginning-position))))
@@ -1834,26 +1906,27 @@ The next command looks for the hunk at point again."
     (git-gutter--hunk-appear-show)))
 
 (defun git-gutter--check-head ()
-  "Clear `git-gutter--hunk-commits' if HEAD has moved, without waiting for git.
-Then look up again the commits of the hunks shown."
+  "Read HEAD into `git-gutter--hunk-commits-head', without waiting for git.
+If HEAD has moved, the line tables no longer fit: show the hunks shown
+again, which builds them anew."
   (when (and git-gutter:hunk-header
              (git-gutter:revision-set-p)
              (eq git-gutter:vcs-type 'git))
-    (let ((buffer (current-buffer)))
+    (if git-gutter--head-running
+        ;; HEAD may have moved after the running git read it.
+        (setq git-gutter--head-running 'again)
+      (setq git-gutter--head-running t)
       (git-gutter--git-async
        (list "rev-parse" "HEAD") nil
        (lambda (output)
-         (let ((head (and output (car (split-string output)))))
-           (when (and head (buffer-live-p buffer))
-             (with-current-buffer buffer
-               (unless (equal head git-gutter--hunk-commits-head)
-                 (let ((moved git-gutter--hunk-commits-head))
-                   (setq git-gutter--hunk-commits-head head)
-                   ;; The first answer finds nothing to clear.
-                   (when moved
-                     (setq git-gutter--hunk-commits nil)
-                     (cl-incf git-gutter--hunk-commits-generation)
-                     (git-gutter--show-hunk-commits-again))))))))))))
+         (let ((again (eq git-gutter--head-running 'again))
+               (head (and output (car (split-string output)))))
+           (setq git-gutter--head-running nil)
+           (when (and head (not (equal head git-gutter--hunk-commits-head)))
+             (setq git-gutter--hunk-commits-head head)
+             (git-gutter--show-hunk-commits-again))
+           (when again
+             (git-gutter--check-head))))))))
 
 (defun git-gutter--show-hunk-commits-again ()
   "Show the commits of the hunks shown in the popup and in the buffer again."
@@ -1867,19 +1940,6 @@ Then look up again the commits of the hunks shown."
   (when git-gutter--hunk-appear-overlay
     (setq git-gutter--hunk-appear-shown nil)
     (git-gutter--hunk-appear-show)))
-
-(defun git-gutter--hunk-commits-found (hunk)
-  "Show the commits of HUNK where HUNK is shown."
-  (let ((content (git-gutter-hunk-content hunk))
-        (popup (get-buffer git-gutter:popup-buffer)))
-    (when (and popup
-               (eq git-gutter--popup-source (current-buffer))
-               (equal git-gutter--popup-content content))
-      (git-gutter:update-popuped-buffer hunk))
-    (when (and git-gutter--hunk-appear-overlay
-               (equal (cadr git-gutter--hunk-appear-shown) content))
-      (setq git-gutter--hunk-appear-shown nil)
-      (git-gutter--hunk-appear-show))))
 
 ;;;###autoload
 (define-minor-mode git-gutter-hunk-appear-mode

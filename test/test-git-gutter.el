@@ -1875,13 +1875,12 @@ committed.  BODY runs with the hunks of the full update."
   "The lines of `git-gutter:hunk-header' for HUNK, after git has answered.
 Wait in a buffer outside the repository: the sentinels of git run in
 the current buffer, as in a real session."
-  (git-gutter--hunk-header-lines hunk)
-  (let ((table git-gutter--hunk-commits)
-        (key (git-gutter--hunk-key hunk)))
+  (let ((buffer (current-buffer)))
     (with-temp-buffer
       (setq default-directory "/")
       (with-timeout (10 (error "git did not finish"))
-        (while (eq (gethash key table) 'pending)
+        (while (eq (with-current-buffer buffer (git-gutter--hunk-commits hunk t))
+                   'pending)
           (accept-process-output nil 0.05)))))
   (git-gutter--hunk-header-lines hunk))
 
@@ -1970,7 +1969,8 @@ finds in HEAD is not listed as not committed."
   (git-gutter-test:with-history
     (setq git-gutter:start-revision nil)
     (should-not (git-gutter--hunk-header-lines (car git-gutter:diffinfos)))
-    (should-not git-gutter--hunk-commits)))
+    (should-not git-gutter--blame-new)
+    (should-not git-gutter--blame-old)))
 
 (ert-deftest git-gutter:hunk-commits-shown ()
   "The popup shows the lines before the hunk, the inline view above it."
@@ -2011,24 +2011,37 @@ finds in HEAD is not listed as not committed."
       (git-gutter-hunk-appear-mode -1))))
 
 (ert-deftest git-gutter:hunk-commits-cache ()
-  "git runs once per hunk; a full update keeps the commits, a move of HEAD
-clears them, and the hunk shown in the popup gets its new commits."
+  "The line tables are built once.  A full update keeps them; an edit
+rebuilds the table of the buffer's lines once Emacs is idle; a move of
+HEAD rebuilds both, and the hunk shown in the popup gets its new commits."
   (git-gutter-test:with-history
-    (let ((runs 0)
+    (let ((new 0) (old 0)
           (hunk (car git-gutter:diffinfos)))
-      (cl-letf* ((orig (symbol-function 'git-gutter--find-hunk-commits))
-                 ((symbol-function 'git-gutter--find-hunk-commits)
-                  (lambda (h) (cl-incf runs) (funcall orig h))))
-        (git-gutter-test:hunk-lines hunk)
-        (git-gutter-test:hunk-lines hunk)
-        (should (= runs 1))
+      (cl-letf* ((build-new (symbol-function 'git-gutter--build-blame-new))
+                 (build-old (symbol-function 'git-gutter--build-blame-old))
+                 ((symbol-function 'git-gutter--build-blame-new)
+                  (lambda () (cl-incf new) (funcall build-new)))
+                 ((symbol-function 'git-gutter--build-blame-old)
+                  (lambda () (cl-incf old) (funcall build-old))))
+        (dolist (h git-gutter:diffinfos)
+          (git-gutter-test:hunk-lines h))
+        (should (equal (list new old) '(1 1)))
         (git-gutter-test:full-update)
         (git-gutter-test:hunk-lines hunk)
-        (should (= runs 1))
+        (should (equal (list new old) '(1 1)))
+        ;; An edit: no build until Emacs is idle.
+        (goto-char (point-max))
+        (insert "more\n")
+        (should (equal (git-gutter--hunk-header-lines hunk) '("…")))
+        (should (equal (list new old) '(1 1)))
+        (should (timerp git-gutter--blame-timer))
+        (git-gutter--blame-timer-function (current-buffer))
+        (should (equal (list new old) '(2 1)))
+        (git-gutter-test:hunk-lines hunk)
         (unwind-protect
             (progn
               (git-gutter:update-popuped-buffer hunk)
-              ;; Commit the new line: HEAD moves.
+              ;; Commit the buffer: HEAD moves.
               (save-buffer)
               (git-gutter-test:git "commit" "-q" "-a" "-m" "carol"
                                    "--author=Carol <carol@example.com>")
@@ -2037,12 +2050,11 @@ clears them, and the hunk shown in the popup gets its new commits."
                 (with-timeout (10 (error "HEAD was not read"))
                   (while (not (equal git-gutter--hunk-commits-head head))
                     (accept-process-output nil 0.05))))
-              (should (= runs 2))
               (let ((git-gutter:hunk-header "%s"))
                 (should (equal (git-gutter-test:hunk-lines (car (last git-gutter:diffinfos)))
                                '("carol"))))
+              (should (equal (list new old) '(3 2)))
               ;; The popup showed the first hunk: it is shown again.
-              (git-gutter-test:hunk-lines (car git-gutter:diffinfos))
               (should (string-match-p "bob" (git-gutter-test:popup-text))))
           (kill-buffer git-gutter:popup-buffer))))))
 

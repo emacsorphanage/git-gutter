@@ -1677,6 +1677,37 @@ buffer is empty and its window stays."
       (git-gutter--popup-follow)
       (should (equal (git-gutter-test:popup-text) "A\n")))))
 
+(ert-deftest git-gutter:popup-hunk-off-every-hunk ()
+  "Off every hunk, `git-gutter:popup-hunk' shows the popup window anyway."
+  (git-gutter-test:with-popup
+    (delete-window (get-buffer-window git-gutter:popup-buffer))
+    (git-gutter-test:goto-line 4)
+    (git-gutter:popup-hunk)
+    (should (get-buffer-window git-gutter:popup-buffer))
+    (should (memq #'git-gutter--popup-follow post-command-hook))
+    ;; It keeps the hunk of this buffer.
+    (should (equal (git-gutter-test:popup-text) "A\n"))
+    (git-gutter-test:goto-line 8)
+    (git-gutter--popup-follow)
+    (should (equal (git-gutter-test:popup-text) "C\n"))))
+
+(ert-deftest git-gutter:popup-hunk-off-every-hunk-other-buffer ()
+  "Off every hunk, the popup buffer is emptied if its hunk is from another buffer."
+  (git-gutter-test:with-popup
+    (let ((source (current-buffer)))
+      (with-temp-buffer
+        (insert "x\n")
+        (set-window-buffer nil (current-buffer))
+        (with-current-buffer git-gutter:popup-buffer
+          (setq header-line-format "old header"))
+        (git-gutter:popup-hunk)
+        (should (get-buffer-window git-gutter:popup-buffer))
+        (should (equal (git-gutter-test:popup-text) ""))
+        (should-not (buffer-local-value 'header-line-format
+                                        (get-buffer git-gutter:popup-buffer)))
+        (should (eq git-gutter--popup-source (current-buffer)))
+        (set-window-buffer nil source)))))
+
 (ert-deftest git-gutter:popup-follow-stops-without-window ()
   "The hook removes itself when no window shows the popup buffer."
   (git-gutter-test:with-popup

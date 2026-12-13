@@ -23,6 +23,13 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `git-gutter:hunk-header` the line in the inline view. git and jj are
   supported.
 
+### Changed
+
+- `git-gutter:popup-hunk` shows the popup window also when point is on
+  no hunk, instead of signaling "Here is not changed!!"; the popup then
+  shows the hunk that point moves onto. It keeps the hunk it showed if
+  that hunk is from the current buffer, and is empty otherwise.
+
 ## [0.95.0] - 2026-12-13
 
 ### Added

@@ -1563,4 +1563,127 @@ With CHANGE-BUFFER, call it in the buffer and run a live update."
                         (insert "FOUR")))
                      '((modified 2) (modified 4)))))))
 
+;; The popup buffer follows point.
+
+(defun git-gutter-test:content-hunk (type start end content)
+  (make-git-gutter-hunk :type type :content content
+                        :start-line start :end-line end))
+
+(defmacro git-gutter-test:with-popup (&rest body)
+  "Run BODY in a shown buffer with lines 1..10 and three hunks.
+The hunks are lines 2-3 (\"A\"), a deleted hunk at line 5 (\"B\") and
+line 8 (\"C\").  BODY starts with point on line 2 and the popup buffer
+showing hunk A in a window."
+  (declare (indent 0))
+  `(let ((post-command-hook nil)
+         (git-gutter--popup-last-line nil))
+     (git-gutter-test:with-shown-buffer
+       (dotimes (i 10) (insert (format "%d\n" (1+ i))))
+       (setq-local git-gutter:diffinfos
+                   (list (git-gutter-test:content-hunk 'modified 2 3 "A")
+                         (git-gutter-test:content-hunk 'deleted 5 nil "B")
+                         (git-gutter-test:content-hunk 'added 8 8 "C")))
+       (goto-char (point-min))
+       (forward-line 1)
+       (unwind-protect
+           (progn
+             (git-gutter:popup-hunk)
+             ,@body)
+         (let ((popup (get-buffer git-gutter:popup-buffer)))
+           (when popup
+             (dolist (win (get-buffer-window-list popup nil t))
+               (unless (one-window-p) (delete-window win)))
+             (kill-buffer popup)))))))
+
+(defun git-gutter-test:popup-text ()
+  (with-current-buffer git-gutter:popup-buffer
+    (buffer-string)))
+
+(defun git-gutter-test:goto-line (line)
+  (goto-char (point-min))
+  (forward-line (1- line)))
+
+(ert-deftest git-gutter:hunk-at-point ()
+  "The hunk at point, or nil off every hunk."
+  (with-temp-buffer
+    (dotimes (i 10) (insert (format "%d\n" (1+ i))))
+    (let ((hunks (list (git-gutter-test:content-hunk 'modified 2 3 "A")
+                       (git-gutter-test:content-hunk 'deleted 5 nil "B"))))
+      (cl-loop for (line . content) in '((1 . nil) (2 . "A") (3 . "A")
+                                         (4 . nil) (5 . "B") (6 . "B")
+                                         (7 . nil))
+               do (git-gutter-test:goto-line line)
+               (should (equal (let ((hunk (git-gutter--hunk-at-point hunks)))
+                                (and hunk (git-gutter-hunk-content hunk)))
+                              content)))
+      (git-gutter-test:goto-line 1)
+      (should-error (git-gutter:search-here-diffinfo hunks)))))
+
+(ert-deftest git-gutter:popup-follows-point ()
+  "The popup buffer shows the hunk point moves onto."
+  (git-gutter-test:with-popup
+    (should (get-buffer-window git-gutter:popup-buffer))
+    (should (memq #'git-gutter--popup-follow post-command-hook))
+    (should (equal (git-gutter-test:popup-text) "A\n"))
+    (git-gutter-test:goto-line 6)
+    (git-gutter--popup-follow)
+    (should (equal (git-gutter-test:popup-text) "B\n"))
+    (git-gutter-test:goto-line 8)
+    (git-gutter--popup-follow)
+    (should (equal (git-gutter-test:popup-text) "C\n"))))
+
+(ert-deftest git-gutter:popup-follow-same-content ()
+  "New hunk structs with the same content do not redraw the popup buffer."
+  (git-gutter-test:with-popup
+    (let ((calls 0))
+      (cl-letf* ((orig (symbol-function 'git-gutter:update-popuped-buffer))
+                 ((symbol-function 'git-gutter:update-popuped-buffer)
+                  (lambda (hunk) (cl-incf calls) (funcall orig hunk))))
+        (setq git-gutter:diffinfos
+              (mapcar #'copy-git-gutter-hunk git-gutter:diffinfos))
+        (git-gutter-test:goto-line 3)
+        (git-gutter--popup-follow)
+        (should (= calls 0))
+        (git-gutter-test:goto-line 5)
+        (git-gutter--popup-follow)
+        (should (= calls 1))))))
+
+(ert-deftest git-gutter:popup-keeps-hunk-outside-hunk ()
+  "Off every hunk, or in another buffer, the popup buffer keeps its hunk."
+  (git-gutter-test:with-popup
+    (git-gutter-test:goto-line 4)
+    (git-gutter--popup-follow)
+    (should (equal (git-gutter-test:popup-text) "A\n"))
+    (let ((source (current-buffer)))
+      (with-temp-buffer
+        (insert "x\ny\n")
+        (setq-local git-gutter:diffinfos
+                    (list (git-gutter-test:content-hunk 'added 1 2 "D")))
+        (set-window-buffer nil (current-buffer))
+        (git-gutter--popup-follow)
+        (should (equal (git-gutter-test:popup-text) "A\n"))
+        (set-window-buffer nil source)))))
+
+(ert-deftest git-gutter:popup-clear-outside-hunk ()
+  "With `git-gutter:popup-clear-outside-hunk', off every hunk the popup
+buffer is empty and its window stays."
+  (git-gutter-test:with-popup
+    (let ((git-gutter:popup-clear-outside-hunk t))
+      (git-gutter-test:goto-line 4)
+      (git-gutter--popup-follow)
+      (should (equal (git-gutter-test:popup-text) ""))
+      (should (get-buffer-window git-gutter:popup-buffer))
+      (git-gutter-test:goto-line 2)
+      (git-gutter--popup-follow)
+      (should (equal (git-gutter-test:popup-text) "A\n")))))
+
+(ert-deftest git-gutter:popup-follow-stops-without-window ()
+  "The hook removes itself when no window shows the popup buffer."
+  (git-gutter-test:with-popup
+    (delete-window (get-buffer-window git-gutter:popup-buffer))
+    (git-gutter-test:goto-line 8)
+    (git-gutter--popup-follow)
+    (should-not (memq #'git-gutter--popup-follow post-command-hook))
+    (should (equal (git-gutter-test:popup-text) "A\n"))))
+
 ;;; test-git-gutter.el end here

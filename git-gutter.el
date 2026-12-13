@@ -217,6 +217,13 @@ you edit.  A new value takes effect at once, also when set with
   :type 'boolean
   :group 'git-gutter)
 
+(defcustom git-gutter:popup-clear-outside-hunk nil
+  "If non-nil, empty the popup buffer when point moves off every hunk.
+If nil, the popup buffer keeps the last hunk it showed.  Either way its
+window stays open.  See `git-gutter:popup-hunk'."
+  :type 'boolean
+  :group 'git-gutter)
+
 (defcustom git-gutter:display-p t
   "Display diff information or not."
   :type 'boolean
@@ -1159,16 +1166,20 @@ still show the right sign, and delete the others."
                       (1- (- (length diffinfos) index))
                     index)))
 
+(defun git-gutter--hunk-at-point (diffinfos)
+  "The hunk in DIFFINFOS on the line of point, or nil.
+A deleted hunk, which has no end line, covers its start line and the
+line after it."
+  (cl-loop with current-line = (line-number-at-pos nil t)
+           for diffinfo in diffinfos
+           for start = (git-gutter-hunk-start-line diffinfo)
+           for end   = (or (git-gutter-hunk-end-line diffinfo) (1+ start))
+           when (and (>= current-line start) (<= current-line end))
+           return diffinfo))
+
 (defun git-gutter:search-here-diffinfo (diffinfos)
-  (save-restriction
-    (widen)
-    (cl-loop with current-line = (line-number-at-pos)
-             for diffinfo in diffinfos
-             for start = (git-gutter-hunk-start-line diffinfo)
-             for end   = (or (git-gutter-hunk-end-line diffinfo) (1+ start))
-             when (and (>= current-line start) (<= current-line end))
-             return diffinfo
-             finally do (error "Here is not changed!!"))))
+  (or (git-gutter--hunk-at-point diffinfos)
+      (error "Here is not changed!!")))
 
 (defun git-gutter:collect-deleted-line (str)
   (with-temp-buffer
@@ -1306,8 +1317,18 @@ still show the right sign, and delete the others."
       (goto-char start)
       (push-mark end nil t))))
 
+(defvar git-gutter--popup-source nil
+  "The buffer whose hunk the popup buffer shows.")
+(defvar git-gutter--popup-content nil
+  "The content of the hunk the popup buffer shows, or nil if it is empty.")
+(defvar git-gutter--popup-last-line nil
+  "Cons (BUFFER . LINE) of point after the previous command.
+`git-gutter--popup-follow' looks for the hunk at point only when point
+is on another line.")
+
 (defun git-gutter:update-popuped-buffer (diffinfo)
-  (let ((coding buffer-file-coding-system))
+  (let ((coding buffer-file-coding-system)
+        (source (current-buffer)))
     (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
       (setq buffer-file-coding-system (coding-system-base coding))
       (view-mode -1)
@@ -1318,15 +1339,54 @@ still show the right sign, and delete the others."
       (goto-char (point-min))
       (diff-mode)
       (view-mode +1)
+      (setq git-gutter--popup-source source
+            git-gutter--popup-content (git-gutter-hunk-content diffinfo))
       (current-buffer))))
 
+(defun git-gutter--clear-popup-buffer ()
+  "Erase the popup buffer, if it shows a hunk."
+  (when git-gutter--popup-content
+    (with-current-buffer git-gutter:popup-buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)))
+    (setq git-gutter--popup-content nil)))
+
+(defun git-gutter--popup-follow ()
+  "Show the hunk at point in the popup buffer.
+`git-gutter:popup-hunk' adds this function to `post-command-hook'.  It
+removes itself when no window shows the popup buffer.  It does nothing
+outside the buffer whose hunk the popup buffer shows, or when point is
+on the same line as after the previous command.  When point is on no
+hunk, the popup buffer keeps its hunk, or is emptied if
+`git-gutter:popup-clear-outside-hunk' is non-nil."
+  (let ((popup (get-buffer git-gutter:popup-buffer)))
+    (cond
+     ((not (and popup (get-buffer-window popup t)))
+      (remove-hook 'post-command-hook #'git-gutter--popup-follow)
+      (setq git-gutter--popup-last-line nil))
+     ((eq (current-buffer) git-gutter--popup-source)
+      (let ((here (cons (current-buffer) (line-number-at-pos nil t))))
+        (unless (equal here git-gutter--popup-last-line)
+          (setq git-gutter--popup-last-line here)
+          (let ((hunk (git-gutter--hunk-at-point git-gutter:diffinfos)))
+            (cond
+             ((null hunk)
+              (when git-gutter:popup-clear-outside-hunk
+                (git-gutter--clear-popup-buffer)))
+             ((not (equal (git-gutter-hunk-content hunk)
+                          git-gutter--popup-content))
+              (git-gutter:update-popuped-buffer hunk))))))))))
+
 (defun git-gutter:popup-hunk (&optional diffinfo)
-  "Popup current diff hunk."
+  "Popup current diff hunk.
+While a window shows the popup buffer, it follows point: when point
+moves onto another hunk, the popup buffer shows that hunk."
   (interactive)
   (git-gutter:awhen (or diffinfo
                         (git-gutter:search-here-diffinfo git-gutter:diffinfos))
     (save-selected-window
-      (display-buffer (git-gutter:update-popuped-buffer it)))))
+      (display-buffer (git-gutter:update-popuped-buffer it)))
+    (add-hook 'post-command-hook #'git-gutter--popup-follow)))
 
 (defun git-gutter:popup-hunk-inline-at-point ()
   "Show hunk by temporarily expanding it at point"

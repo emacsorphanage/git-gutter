@@ -143,8 +143,11 @@ directory-local variable.
 
 Popup current diff hunk(alias `git-gutter:popup-diff`)
 
-`git-gutter:next-hunk` and `git-gutter:previous-hunk` update content
-of buffer popuped by `git-gutter:popup-diff` to current hunk.
+While a window shows the popup buffer, it follows point: when point
+moves onto another hunk, the popup buffer shows that hunk. When point is
+on no hunk, the popup buffer keeps the last hunk it showed; set
+`git-gutter:popup-clear-outside-hunk` to `t` to empty it instead.
+Closing the popup window stops the following.
 
 #### `git-gutter:popup-hunk-inline-at-point`
 

@@ -11,6 +11,15 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+### Added
+
+- The buffer shown by `git-gutter:popup-hunk` follows point: while a
+  window shows it, it shows the hunk that point moves onto, whatever
+  command moved point. Before, only `git-gutter:next-hunk` and
+  `git-gutter:previous-hunk` changed it. When point is on no hunk, the
+  popup keeps the last hunk it showed; the new option
+  `git-gutter:popup-clear-outside-hunk` empties it instead.
+
 ### Fixed
 
 - git-gutter set the window's left margin to exactly the width of the

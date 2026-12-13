@@ -51,6 +51,12 @@ jobs:
       with:
         version: ${{ matrix.emacs-version }}
 
+    # setup-eask unpacks Eask with unzip; the Windows image from
+    # 20261207 no longer has it in Git's usr/bin.
+    - name: Install unzip
+      if: runner.os == 'Windows'
+      run: choco install unzip -y --no-progress
+
     - uses: emacs-eask/setup-eask@master
       with:
         version: 'snapshot'

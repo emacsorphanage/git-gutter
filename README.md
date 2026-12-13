@@ -224,13 +224,18 @@ for any file in the current directory:
 ((prog-mode . ((git-gutter:start-revision . "my-branch"))))
 ```
 
-### Show the start revision with a hunk
+### Show the commits of a hunk
 
-While a start revision is set, the popup of `git-gutter:popup-hunk`
-shows the revision in its header line, and the inline view
+While a start revision is set, a hunk lists the commits that made it:
+the commits after the start revision that wrote the lines it adds or
+removed the lines it deletes, newest first, one line each, and "Not
+committed yet" for changes not committed. With a start revision before
+the commits to review, this shows who changed what. The popup of
+`git-gutter:popup-hunk` shows the lines before the hunk, the inline view
 (`git-gutter:popup-hunk-inline-at-point`, `git-gutter-hunk-appear-mode`)
-shows it above the hunk. `git-gutter:hunk-header` composes the text from
-a format, nil shows nothing:
+above it. git finds the commits in the background; until it answers, the
+line is "…". `git-gutter:hunk-header` composes each line from a format,
+nil shows nothing:
 
 ``` lisp
 ;; Default: short hash, subject, author and date
@@ -242,9 +247,10 @@ a format, nil shows nothing:
 The format has `%r` (the start revision, as set), `%H` (commit hash),
 `%h` (short hash), `%s` (first line of the commit message), `%a`
 (author), `%e` (author's e-mail address), `%d` (author date) and `%%`.
-`git-gutter:hunk-header` can also be a function, called with a plist with
-the keys `:revision`, `:hash`, `:short-hash`, `:subject`, `:author`,
-`:email` and `:date` (a Lisp time value), which returns the string:
+`git-gutter:hunk-header` can also be a function, called for each commit
+with a plist with the keys `:revision`, `:hash`, `:short-hash`,
+`:subject`, `:author`, `:email` and `:date` (a Lisp time value), which
+returns the line:
 
 ``` lisp
 (setq git-gutter:hunk-header
@@ -252,8 +258,7 @@ the keys `:revision`, `:hash`, `:short-hash`, `:subject`, `:author`,
         (format "%s by %s" (plist-get info :subject) (plist-get info :author))))
 ```
 
-The line above the hunk in the inline view has the face
-`git-gutter:hunk-header`. git and jj are supported.
+The lines have the face `git-gutter:hunk-header`. Only git is supported.
 
 ## Customize
 

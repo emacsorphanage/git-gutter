@@ -169,7 +169,7 @@ Staged signs are shown only for git, and only when
 
 (defface git-gutter:hunk-header
   '((t (:inherit diff-file-header)))
-  "Face of the line above a hunk shown in the buffer.
+  "Face of the lines that list the commits of a hunk.
 See `git-gutter:hunk-header'.")
 
 (defcustom git-gutter:disabled-modes nil
@@ -233,13 +233,17 @@ keeps the last hunk it showed.  Either way its window stays open.  See
   :group 'git-gutter)
 
 (defcustom git-gutter:hunk-header "%h %s (%a, %d)"
-  "What a hunk shows about `git-gutter:start-revision', or nil.
-The popup buffer of `git-gutter:popup-hunk' shows it in its header
-line; `git-gutter:popup-hunk-inline-at-point' and
-`git-gutter-hunk-appear-mode' show it above the hunk.  Nothing is shown
-when no start revision is set, or with a backend other than git and jj.
+  "How a hunk shows the commits that made it, or nil.
+While `git-gutter:start-revision' is set, a hunk lists the commits
+after the start revision that wrote the lines it adds or removed the
+lines it deletes, newest first, one line each; changes not committed
+yet are listed as \"Not committed yet\".  The popup buffer of
+`git-gutter:popup-hunk' shows the lines before the hunk,
+`git-gutter:popup-hunk-inline-at-point' and `git-gutter-hunk-appear-mode'
+above it.  Nothing is shown without a start revision, or with a backend
+other than git.
 
-A string is a format with these %-sequences:
+A string is a format for each commit, with these %-sequences:
   %r  the start revision, as set
   %H  the commit hash
   %h  the short commit hash
@@ -249,9 +253,9 @@ A string is a format with these %-sequences:
   %d  the author date, formatted with `git-gutter:hunk-header-date-format'
   %%  a %
 
-A function is called with a plist with the keys :revision, :hash,
-:short-hash, :subject, :author, :email and :date (a Lisp time value),
-and returns the string, or nil."
+A function is called for each commit with a plist with the keys
+:revision, :hash, :short-hash, :subject, :author, :email and :date (a
+Lisp time value), and returns the line, or nil."
   :type '(choice (const :tag "None" nil)
                  (string :tag "Format")
                  (function :tag "Function"))
@@ -1367,55 +1371,211 @@ line after it."
       (goto-char start)
       (push-mark end nil t))))
 
-(defvar-local git-gutter--revision-info nil
-  "Cons (REVISION . INFO) for `git-gutter:hunk-header', or nil.
-INFO is the plist that `git-gutter--read-revision-info' returned for
-REVISION, the start revision.  Every full update clears it.")
+(defvar git-gutter--commit-info (make-hash-table :test #'equal)
+  "Plists of `git-gutter:hunk-header' by full commit hash.")
 
-(defun git-gutter--read-revision-info (revision)
-  "The plist of `git-gutter:hunk-header' for REVISION, or nil.
-Only git and jj are supported."
-  (let* ((vcs git-gutter:vcs-type)      ; buffer-local: read it here
-         (output
-          (with-temp-buffer
-            (when (zerop
-                   (cl-case vcs
-                     (git (git-gutter:execute-command
-                           "git" t "--no-pager" "-c" "log.showSignature=false"
-                           "log" "-1" "--no-color"
-                           "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%at"
-                           revision "--"))
-                     (jj (git-gutter:execute-command
-                          "jj" t "--ignore-working-copy" "log" "--no-graph"
-                          "--limit" "1" "-r" revision "-T"
-                          (concat "commit_id ++ \"\\0\" ++ commit_id.short()"
-                                  " ++ \"\\0\" ++ description.first_line()"
-                                  " ++ \"\\0\" ++ author.name()"
-                                  " ++ \"\\0\" ++ author.email()"
-                                  " ++ \"\\0\" ++ author.timestamp().format(\"%s\")")))
-                     (t 1)))
-              (buffer-string)))))
-    (when output
-      (let ((fields (split-string output "\0")))
-        (when (= (length fields) 6)
-          ;; `string-to-number' ignores the newline after the time.
-          (cl-destructuring-bind (hash short-hash subject author email time) fields
-            (list :revision revision :hash hash :short-hash short-hash
-                  :subject subject :author author :email email
-                  :date (seconds-to-time (string-to-number time)))))))))
+(defvar-local git-gutter--hunk-commits nil
+  "Hash table from the key of a hunk to the commits that made it, or nil.
+A value is a list of full commit hashes, newest first, and the symbol
+`uncommitted', or the symbol `pending' while git runs.  Every full
+update clears it, because HEAD may have moved.")
 
-(defun git-gutter--hunk-header ()
-  "The text of `git-gutter:hunk-header' for the current buffer, or nil."
-  (when (and git-gutter:hunk-header (git-gutter:revision-set-p))
-    (unless (equal (car git-gutter--revision-info) git-gutter:start-revision)
-      (setq git-gutter--revision-info
-            (cons git-gutter:start-revision
-                  (git-gutter--read-revision-info git-gutter:start-revision))))
-    (let ((info (cdr git-gutter--revision-info)))
-      (when info
-        ;; An error in the user's format or function must not break the
-        ;; command, nor remove a function from `post-command-hook'.
-        (with-demoted-errors "git-gutter:hunk-header: %S"
+(defvar-local git-gutter--hunk-commits-generation 0
+  "Number of full updates; results of git started before the last one are dropped.")
+
+(defun git-gutter--hunk-key (hunk)
+  (list git-gutter:start-revision (git-gutter-hunk-type hunk)
+        (git-gutter-hunk-start-line hunk) (git-gutter-hunk-end-line hunk)
+        (git-gutter-hunk-content hunk)))
+
+(defun git-gutter--git-async (args input callback)
+  "Run git with ARGS, and call CALLBACK with its output, or nil if it fails.
+INPUT is nil, or a buffer whose text git reads on its standard input."
+  (let* ((output (generate-new-buffer " *git-gutter:git*"))
+         ;; A pipe, not a pty: git reads INPUT to its end.
+         (process-connection-type nil)
+         (proc (apply #'start-file-process "git-gutter:git" output
+                      "git" "--no-pager" args)))
+    (set-process-query-on-exit-flag proc nil)
+    (set-process-coding-system
+     proc 'utf-8-unix
+     (if input (buffer-local-value 'buffer-file-coding-system input) 'utf-8-unix))
+    (set-process-sentinel
+     proc
+     (lambda (proc _event)
+       (when (memq (process-status proc) '(exit signal))
+         (let ((text (and (eq (process-status proc) 'exit)
+                          (zerop (process-exit-status proc))
+                          (buffer-live-p output)
+                          (with-current-buffer output (buffer-string)))))
+           (when (buffer-live-p output)
+             (kill-buffer output))
+           (funcall callback text)))))
+    (when input
+      ;; git may have exited already, with an error; then the sentinel
+      ;; calls CALLBACK with nil.
+      (ignore-errors
+        (with-current-buffer input
+          (save-restriction
+            (widen)
+            (process-send-region proc (point-min) (point-max))))
+        (process-send-eof proc)))
+    proc))
+
+(defun git-gutter--blame-commits (output)
+  "The commit hashes in OUTPUT of `git blame --porcelain', boundary commits too.
+Return (COMMITS . BOUNDARY): the hashes, and those marked as boundary."
+  (let (commits boundary last)
+    (dolist (line (split-string output "\n"))
+      (cond ((string-match "\\`\\([0-9a-f]\\{40,\\}\\) [0-9]+ [0-9]+" line)
+             (setq last (match-string 1 line))
+             (cl-pushnew last commits :test #'equal))
+            ((string= line "boundary")
+             (cl-pushnew last boundary :test #'equal))))
+    (cons commits boundary)))
+
+(defun git-gutter--uncommitted-hash-p (hash)
+  (string-match-p "\\`0+\\'" hash))
+
+(defun git-gutter--read-commit-info (hashes callback)
+  "Read the plists of HASHES into `git-gutter--commit-info', then call CALLBACK."
+  (let ((missing (cl-remove-if (lambda (hash) (gethash hash git-gutter--commit-info))
+                               hashes)))
+    (if (null missing)
+        (funcall callback)
+      (git-gutter--git-async
+       (append (list "-c" "log.showSignature=false" "show" "-s" "--no-color"
+                     "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%at")
+               missing)
+       nil
+       (lambda (output)
+         (dolist (line (and output (split-string output "\n" t)))
+           (let ((fields (split-string line "\0")))
+             (when (= (length fields) 6)
+               (cl-destructuring-bind (hash short-hash subject author email time) fields
+                 (puthash hash
+                          (list :hash hash :short-hash short-hash :subject subject
+                                :author author :email email
+                                :date (seconds-to-time (string-to-number time)))
+                          git-gutter--commit-info)))))
+         (funcall callback))))))
+
+(defun git-gutter--find-hunk-commits (hunk)
+  "Find the commits that made HUNK, with git, without waiting for it.
+They are the commits after `git-gutter:start-revision' that wrote the
+lines HUNK adds, found with `git blame' on the buffer's text, and those
+that removed the lines it deletes: `git blame --reverse' gives the last
+commit that had a line, and the next commit that changed the file
+removed it.  Store them in `git-gutter--hunk-commits', then show them
+where the hunk is shown."
+  (let* ((buffer (current-buffer))
+         (generation git-gutter--hunk-commits-generation)
+         (table git-gutter--hunk-commits)
+         (key (git-gutter--hunk-key hunk))
+         (revision git-gutter:start-revision)
+         (file (file-name-nondirectory (git-gutter:base-file)))
+         (type (git-gutter-hunk-type hunk))
+         (old (git-gutter:read-hunk-header (git-gutter-hunk-content hunk)))
+         (old-start (nth 0 old))
+         (old-count (or (nth 1 old) 0))
+         (commits nil)
+         (uncommitted nil))
+    (puthash key 'pending table)
+    (cl-labels
+        ((add (hash)
+           (if (git-gutter--uncommitted-hash-p hash)
+               (setq uncommitted t)
+             (cl-pushnew hash commits :test #'equal)))
+         (finish ()
+           (git-gutter--read-commit-info
+            commits
+            (lambda ()
+              (let ((sorted
+                     (sort (copy-sequence commits)
+                           (lambda (a b)
+                             (time-less-p
+                              (plist-get (gethash b git-gutter--commit-info) :date)
+                              (plist-get (gethash a git-gutter--commit-info) :date))))))
+                (when (and (buffer-live-p buffer)
+                           (= generation (buffer-local-value
+                                          'git-gutter--hunk-commits-generation buffer)))
+                  (puthash key (if uncommitted (cons 'uncommitted sorted) sorted) table)
+                  (with-current-buffer buffer
+                    (git-gutter--hunk-commits-found hunk)))))))
+         (deleting-commits (lasts head dirty)
+           ;; LASTS: the last commits that had a deleted line.  A line
+           ;; still in HEAD was deleted after HEAD, if the file differs
+           ;; from HEAD; otherwise `git blame' aligned the lines
+           ;; differently from the diff, and no commit removed the line.
+           (if (null lasts)
+               (finish)
+             (let ((last (car lasts)))
+               (if (equal last head)
+                   (progn (when dirty (setq uncommitted t))
+                          (deleting-commits (cdr lasts) head dirty))
+                 (git-gutter--git-async
+                  (list "rev-list" "--ancestry-path" "--reverse"
+                        (concat last "..HEAD") "--" file)
+                  nil
+                  (lambda (output)
+                    (when (and output (string-match "\\`[0-9a-f]+" output))
+                      (add (match-string 0 output)))
+                    (deleting-commits (cdr lasts) head dirty)))))))
+         (deleted-lines ()
+           (if (zerop old-count)
+               (finish)
+             (git-gutter--git-async
+              (list "rev-parse" "HEAD") nil
+              (lambda (output)
+                (if (not output)
+                    (finish)
+                  (let ((head (car (split-string output))))
+                    (git-gutter--git-async
+                     (list "blame" "--porcelain" "--reverse"
+                           (concat revision "..HEAD")
+                           "-L" (format "%d,+%d" old-start old-count) "--" file)
+                     nil
+                     (lambda (output)
+                       (let ((lasts (and output
+                                         (car (git-gutter--blame-commits output)))))
+                         (if (not (member head lasts))
+                             (deleting-commits lasts head nil)
+                           ;; `git diff --quiet' fails if the file differs.
+                           (git-gutter--git-async
+                            (list "diff" "--quiet" "HEAD" "--" file) nil
+                            (lambda (clean)
+                              (deleting-commits
+                               lasts head
+                               (or (not clean)
+                                   (and (buffer-live-p buffer)
+                                        (buffer-modified-p buffer))))))))))))))))
+         (added-lines ()
+           (if (eq type 'deleted)
+               (deleted-lines)
+             (git-gutter--git-async
+              (list "blame" "--porcelain" "--contents" "-" (concat revision "..")
+                    "-L" (format "%d,%d" (git-gutter-hunk-start-line hunk)
+                                 (git-gutter-hunk-end-line hunk))
+                    "--" file)
+              buffer
+              (lambda (output)
+                (when output
+                  (let ((found (git-gutter--blame-commits output)))
+                    (mapc #'add (cl-set-difference (car found) (cdr found)
+                                                   :test #'equal))))
+                (deleted-lines))))))
+      (added-lines))))
+
+(defun git-gutter--format-commit (hash)
+  "The line of `git-gutter:hunk-header' for the commit HASH, or nil."
+  (if (eq hash 'uncommitted)
+      "Not committed yet"
+    (let ((info (append (list :revision git-gutter:start-revision)
+                        (gethash hash git-gutter--commit-info))))
+      ;; An error in the user's format or function must not break the
+      ;; command, nor remove a function from `post-command-hook'; also
+      ;; with `debug-on-error'.
+      (condition-case err
           (if (functionp git-gutter:hunk-header)
               (funcall git-gutter:hunk-header info)
             (format-spec
@@ -1427,7 +1587,30 @@ Only git and jj are supported."
                (?a . ,(plist-get info :author))
                (?e . ,(plist-get info :email))
                (?d . ,(format-time-string git-gutter:hunk-header-date-format
-                                          (plist-get info :date)))))))))))
+                                          (plist-get info :date))))))
+        (error
+         (message "git-gutter:hunk-header: %s" (error-message-string err))
+         nil)))))
+
+(defun git-gutter--hunk-header-lines (hunk)
+  "The lines of `git-gutter:hunk-header' for HUNK, or nil.
+While git looks for the commits, the only line is \"…\"; this function
+starts git if the commits are not known yet."
+  (when (and git-gutter:hunk-header
+             (git-gutter:revision-set-p)
+             (eq git-gutter:vcs-type 'git)
+             (not (eq (git-gutter-hunk-type hunk) 'staged)))
+    (unless git-gutter--hunk-commits
+      (setq git-gutter--hunk-commits (make-hash-table :test #'equal)))
+    (let ((commits (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits)))
+      (cond ((eq commits 'pending) (list "…"))
+            ((and (null commits)
+                  (eq (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits
+                               'absent)
+                      'absent))
+             (git-gutter--find-hunk-commits hunk)
+             (list "…"))
+            (t (delq nil (mapcar #'git-gutter--format-commit commits)))))))
 
 (defvar git-gutter--popup-source nil
   "The buffer whose hunk the popup buffer shows.")
@@ -1441,19 +1624,20 @@ is on another line.")
 (defun git-gutter:update-popuped-buffer (diffinfo)
   (let ((coding buffer-file-coding-system)
         (source (current-buffer))
-        (header (git-gutter--hunk-header)))
+        (header (git-gutter--hunk-header-lines diffinfo)))
     (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
       (setq buffer-file-coding-system (coding-system-base coding))
       (view-mode -1)
       (setq buffer-read-only nil)
       (erase-buffer)
+      (dolist (line header)
+        ;; `font-lock-face': `diff-mode' fontifies the buffer.
+        (insert (propertize line 'font-lock-face 'git-gutter:hunk-header) "\n"))
       (insert (git-gutter-hunk-content diffinfo))
       (insert "\n")
       (goto-char (point-min))
       (diff-mode)
-      (when header
-        ;; A %-sequence in `header-line-format' is a mode line construct.
-        (setq header-line-format (replace-regexp-in-string "%" "%%" header t t)))
+      (setq header-line-format nil)
       (view-mode +1)
       (setq git-gutter--popup-source source
             git-gutter--popup-content (git-gutter-hunk-content diffinfo))
@@ -1528,28 +1712,36 @@ DIFFINFO is the hunk to show; nil means the hunk at point."
 
 (defun git-gutter--inline-hunk-string (diffinfo)
   "The hunk DIFFINFO as a string, with the faces of `diff-mode'.
-The line of `git-gutter:hunk-header' comes first, if there is one."
-  (let ((header (git-gutter--hunk-header)))
+The lines of `git-gutter:hunk-header' come first."
+  (let ((header (git-gutter--hunk-header-lines diffinfo)))
     (with-temp-buffer
       (insert (git-gutter-hunk-content diffinfo) "\n")
       (diff-mode)
       ;; Force-fontify the invisible temp buffer
       (font-lock-ensure)
-      (concat (and header (propertize (concat header "\n")
-                                      'face 'git-gutter:hunk-header))
+      (concat (mapconcat (lambda (line)
+                           (propertize (concat line "\n")
+                                       'face 'git-gutter:hunk-header))
+                         header "")
               (buffer-string)))))
 
 (defun git-gutter:popup-hunk-inline-at-point ()
   "Show hunk by temporarily expanding it at point"
   (interactive)
   (when-let* ((diffinfo (git-gutter:search-here-diffinfo git-gutter:diffinfos)))
+    ;; The hunk stays until the next key: wait a moment for its commits.
+    (when (equal (git-gutter--hunk-header-lines diffinfo) '("…"))
+      (with-timeout (2)
+        (while (eq (gethash (git-gutter--hunk-key diffinfo) git-gutter--hunk-commits)
+                   'pending)
+          (accept-process-output nil 0.05))))
     (momentary-string-display (git-gutter--inline-hunk-string diffinfo)
                               (line-beginning-position))))
 
 (defvar-local git-gutter--hunk-appear-overlay nil
   "The overlay that shows a hunk in `git-gutter-hunk-appear-mode', or nil.")
 (defvar-local git-gutter--hunk-appear-shown nil
-  "List (START-LINE CONTENT HEADER) of the hunk the overlay shows, or nil.")
+  "List (START-LINE CONTENT) of the hunk the overlay shows, or nil.")
 (defvar-local git-gutter--hunk-appear-line nil
   "Start of the line of point after the previous command, or nil.
 `git-gutter--hunk-appear-post-command' looks for the hunk at point only
@@ -1558,8 +1750,7 @@ when point is on another line.")
   "Idle timer that shows the hunk at point, or nil.")
 
 (defun git-gutter--hunk-appear-key (hunk)
-  (list (git-gutter-hunk-start-line hunk) (git-gutter-hunk-content hunk)
-        (git-gutter--hunk-header)))
+  (list (git-gutter-hunk-start-line hunk) (git-gutter-hunk-content hunk)))
 
 (defun git-gutter--hunk-appear-hide ()
   "Delete the overlay that shows a hunk in the current buffer."
@@ -1632,6 +1823,19 @@ The next command looks for the hunk at point again."
   "Show the hunk at point again after an update, if a hunk is shown."
   (when git-gutter--hunk-appear-overlay
     (git-gutter--hunk-appear-show)))
+
+(defun git-gutter--hunk-commits-found (hunk)
+  "Show the commits of HUNK where HUNK is shown."
+  (let ((content (git-gutter-hunk-content hunk))
+        (popup (get-buffer git-gutter:popup-buffer)))
+    (when (and popup
+               (eq git-gutter--popup-source (current-buffer))
+               (equal git-gutter--popup-content content))
+      (git-gutter:update-popuped-buffer hunk))
+    (when (and git-gutter--hunk-appear-overlay
+               (equal (cadr git-gutter--hunk-appear-shown) content))
+      (setq git-gutter--hunk-appear-shown nil)
+      (git-gutter--hunk-appear-show))))
 
 ;;;###autoload
 (define-minor-mode git-gutter-hunk-appear-mode
@@ -1721,8 +1925,9 @@ disappears when point leaves it or the buffer is edited."
   ;; The index or the commit may have changed since live update last read
   ;; the original version.
   (git-gutter:clear-live-update-cache)
-  ;; A revision such as HEAD~1 may name another commit now.
-  (setq git-gutter--revision-info nil)
+  ;; HEAD may have moved, and a revision such as HEAD~1 with it.
+  (setq git-gutter--hunk-commits nil)
+  (cl-incf git-gutter--hunk-commits-generation)
   ;; Draw every sign again: a `wrap-prefix' that a sign overlay copied
   ;; may have changed without an edit.
   (git-gutter--set-edited t)

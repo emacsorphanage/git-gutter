@@ -1836,100 +1836,191 @@ BODY starts with point on line 1."
     (should-not (overlays-in (point-min) (point-max)))
     (should-not (memq #'git-gutter--hunk-appear-post-command post-command-hook))))
 
-;; `git-gutter:hunk-header' describes the start revision.
+;; `git-gutter:hunk-header' lists the commits that made a hunk.
 
-(defun git-gutter-test:expected-header (rev)
-  "The default header of REV, from git itself."
-  (format "%s init (test, %s)"
-          (string-trim (git-gutter-test:git "rev-parse" "--short" rev))
-          (format-time-string "%Y-%m-%d")))
+(defmacro git-gutter-test:with-history (&rest body)
+  "Run BODY in a buffer visiting f.txt, with a history and a start revision.
+The start revision has lines 1..6.  Alice then changes line 2, Bob
+changes line 3 and deletes line 5; the buffer adds line NEW, not
+committed.  BODY runs with the hunks of the full update."
+  (declare (indent 0))
+  `(with-temporary-directory
+    (lambda ()
+      (git-gutter-test:git "init" "-q")
+      (git-gutter-test:write-lines "f.txt" '("1" "2" "3" "4" "5" "6"))
+      (git-gutter-test:git "add" "f.txt")
+      (git-gutter-test:git "commit" "-q" "-m" "base")
+      (let ((base (string-trim (git-gutter-test:git "rev-parse" "HEAD"))))
+        (git-gutter-test:write-lines "f.txt" '("1" "TWO" "3" "4" "5" "6"))
+        (git-gutter-test:git "commit" "-q" "-a" "-m" "alice"
+                             "--author=Alice <alice@example.com>"
+                             "--date=2026-01-01T00:00:00")
+        (git-gutter-test:write-lines "f.txt" '("1" "TWO" "THREE" "4" "6"))
+        (git-gutter-test:git "commit" "-q" "-a" "-m" "bob"
+                             "--author=Bob <bob@example.com>"
+                             "--date=2026-02-01T00:00:00")
+        (git-gutter-test:write-lines "f.txt" '("1" "TWO" "THREE" "4" "6" "NEW"))
+        (let ((buf (find-file-noselect (expand-file-name "f.txt"))))
+          (unwind-protect
+              (with-current-buffer buf
+                (setq git-gutter:start-revision base)
+                (git-gutter-mode 1)
+                (with-timeout (10 (error "git-gutter did not finish"))
+                  (while (not git-gutter:enabled)
+                    (accept-process-output nil 0.1)))
+                ,@body)
+            (kill-buffer buf)))))))
 
-(ert-deftest git-gutter:hunk-header-git ()
-  "The header shows the start revision, and nothing without one."
-  (git-gutter-test:with-file-in-repo
-    (should-not (git-gutter--hunk-header))
-    (setq git-gutter:start-revision "HEAD")
-    (should (equal (git-gutter--hunk-header)
-                   (git-gutter-test:expected-header "HEAD")))
-    (let ((git-gutter:hunk-header "%r %e %H %%"))
-      (should (equal (git-gutter--hunk-header)
-                     (format "HEAD test@example.com %s %%"
-                             (string-trim (git-gutter-test:git "rev-parse" "HEAD"))))))
-    (let ((git-gutter:hunk-header nil))
-      (should-not (git-gutter--hunk-header)))))
+(defun git-gutter-test:hunk-lines (hunk)
+  "The lines of `git-gutter:hunk-header' for HUNK, after git has answered."
+  (git-gutter--hunk-header-lines hunk)
+  (with-timeout (10 (error "git did not finish"))
+    (while (eq (gethash (git-gutter--hunk-key hunk) git-gutter--hunk-commits)
+               'pending)
+      (accept-process-output nil 0.05)))
+  (git-gutter--hunk-header-lines hunk))
 
-(ert-deftest git-gutter:hunk-header-function ()
-  "A function composes the header from the plist."
-  (git-gutter-test:with-file-in-repo
-    (setq git-gutter:start-revision "HEAD")
-    (let ((git-gutter:hunk-header
-           (lambda (info)
-             (concat (plist-get info :subject) " by "
-                     (plist-get info :author) " "
-                     (format-time-string "%Y" (plist-get info :date))))))
-      (should (equal (git-gutter--hunk-header)
-                     (concat "init by test " (format-time-string "%Y")))))))
+(defun git-gutter-test:all-hunk-lines ()
+  "((TYPE START-LINE LINES) ...) for the hunks of the current buffer."
+  (mapcar (lambda (hunk)
+            (list (git-gutter-hunk-type hunk) (git-gutter-hunk-start-line hunk)
+                  (git-gutter-test:hunk-lines hunk)))
+          git-gutter:diffinfos))
 
-(ert-deftest git-gutter:hunk-header-errors ()
-  "An invalid format or revision shows no header and signals no error."
-  (git-gutter-test:with-file-in-repo
-    (setq git-gutter:start-revision "HEAD")
-    (let ((git-gutter:hunk-header "%z")
+(ert-deftest git-gutter:hunk-commits ()
+  "Each hunk lists the commits that made it, newest first."
+  (git-gutter-test:with-history
+    (let ((git-gutter:hunk-header "%s (%a, %e, %d)"))
+      (should (equal (git-gutter-test:all-hunk-lines)
+                     '((modified 2 ("bob (Bob, bob@example.com, 2026-02-01)"
+                                    "alice (Alice, alice@example.com, 2026-01-01)"))
+                       (deleted 4 ("bob (Bob, bob@example.com, 2026-02-01)"))
+                       (added 6 ("Not committed yet"))))))))
+
+(defun git-gutter-test:revert ()
+  "Revert the buffer, keep its start revision, and run a full update.
+Reverting kills the start revision, and starts a diff without it."
+  (let ((revision git-gutter:start-revision))
+    (revert-buffer t t)
+    (git-gutter:set-start-revision revision)))
+
+(ert-deftest git-gutter:hunk-commits-uncommitted-deletion ()
+  "A deletion not committed yet is listed as such."
+  (git-gutter-test:with-history
+    (git-gutter-test:write-lines "f.txt" '("TWO" "THREE" "4" "6" "NEW"))
+    (git-gutter-test:revert)
+    (with-timeout (10 (error "git-gutter did not finish"))
+      (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
+        (accept-process-output nil 0.1)))
+    (let ((git-gutter:hunk-header "%s"))
+      ;; Old lines 1-3, new lines 1-2: line 1 was deleted after HEAD.
+      (should (equal (git-gutter-test:all-hunk-lines)
+                     '((modified 1 ("Not committed yet" "bob" "alice"))
+                       (deleted 3 ("bob"))
+                       (added 5 ("Not committed yet"))))))))
+
+(ert-deftest git-gutter:hunk-commits-clean-file ()
+  "In a file equal to HEAD, a deleted line that `git blame --reverse'
+finds in HEAD is not listed as not committed."
+  (git-gutter-test:with-history
+    ;; The file as in HEAD.
+    (git-gutter-test:write-lines "f.txt" '("1" "TWO" "THREE" "4" "6"))
+    (git-gutter-test:revert)
+    (with-timeout (10 (error "git-gutter did not finish"))
+      (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
+        (accept-process-output nil 0.1)))
+    (let ((git-gutter:hunk-header "%s"))
+      (dolist (hunk git-gutter:diffinfos)
+        (should-not (member "Not committed yet" (git-gutter-test:hunk-lines hunk)))))))
+
+(ert-deftest git-gutter:hunk-commits-format ()
+  "The default format, %r, %H, %%, and a function."
+  (git-gutter-test:with-history
+    (let ((bob (string-trim (git-gutter-test:git "rev-parse" "HEAD")))
+          (hunk (nth 1 git-gutter:diffinfos)))
+      (should (equal (git-gutter-test:hunk-lines hunk)
+                     (list (format "%s bob (Bob, 2026-02-01)" (substring bob 0 7)))))
+      (let ((git-gutter:hunk-header "%r %H %%"))
+        (should (equal (git-gutter--hunk-header-lines hunk)
+                       (list (format "%s %s %%" git-gutter:start-revision bob)))))
+      (let ((git-gutter:hunk-header
+             (lambda (info) (upcase (plist-get info :author)))))
+        (should (equal (git-gutter--hunk-header-lines hunk) '("BOB"))))
+      (let ((git-gutter:hunk-header nil))
+        (should-not (git-gutter--hunk-header-lines hunk))))))
+
+(ert-deftest git-gutter:hunk-commits-errors ()
+  "An invalid format shows no line and signals no error, also with
+`debug-on-error'."
+  (git-gutter-test:with-history
+    (let ((hunk (nth 1 git-gutter:diffinfos))
+          (debug-on-error t)
           (inhibit-message t))
-      (should-not (git-gutter--hunk-header)))
-    (setq git-gutter:start-revision "no-such-revision")
-    (should-not (git-gutter--hunk-header))))
+      (git-gutter-test:hunk-lines hunk)
+      (let ((git-gutter:hunk-header "%z"))
+        (should-not (git-gutter--hunk-header-lines hunk))))))
 
-(ert-deftest git-gutter:hunk-header-shown ()
-  "The popup shows the header in its header line, the inline view above the hunk."
-  (git-gutter-test:with-file-in-repo
-    (setq git-gutter:start-revision "HEAD")
-    (let ((hunk (git-gutter-test:content-hunk 'modified 1 1 "@@ -1 +1 @@\n-1\n+one"))
-          (expected (git-gutter-test:expected-header "HEAD")))
+(ert-deftest git-gutter:hunk-commits-without-start-revision ()
+  "Without a start revision, no line and no git."
+  (git-gutter-test:with-history
+    (setq git-gutter:start-revision nil)
+    (should-not (git-gutter--hunk-header-lines (car git-gutter:diffinfos)))
+    (should-not git-gutter--hunk-commits)))
+
+(ert-deftest git-gutter:hunk-commits-shown ()
+  "The popup shows the lines before the hunk, the inline view above it."
+  (git-gutter-test:with-history
+    (let ((hunk (nth 1 git-gutter:diffinfos)))
       (unwind-protect
           (progn
             (git-gutter:update-popuped-buffer hunk)
+            ;; While git runs, then when it has answered.
+            (should (string-prefix-p "…\n@@" (git-gutter-test:popup-text)))
+            (git-gutter-test:hunk-lines hunk)
             (with-current-buffer git-gutter:popup-buffer
-              (should (equal header-line-format expected))
-              (should (equal (buffer-string) "@@ -1 +1 @@\n-1\n+one\n"))))
+              (should (string-prefix-p "bob (Bob, 2026-02-01)\n@@"
+                                       (substring (buffer-string) 8)))
+              (should (eq (get-text-property 1 'font-lock-face)
+                          'git-gutter:hunk-header))
+              (should-not header-line-format)))
         (kill-buffer git-gutter:popup-buffer))
       (let ((text (git-gutter--inline-hunk-string hunk)))
-        (should (equal (substring-no-properties text)
-                       (concat expected "\n@@ -1 +1 @@\n-1\n+one\n")))
+        (should (string-match-p "\\`[0-9a-f]\\{7\\} bob (Bob, 2026-02-01)\n@@ -5 \\+4,0 @@"
+                                (substring-no-properties text)))
         (should (eq (get-text-property 0 'face text) 'git-gutter:hunk-header))))))
 
-(ert-deftest git-gutter:hunk-header-cache ()
-  "The header is read once, and again after a full update."
-  (git-gutter-test:with-file-in-repo
-    (setq git-gutter:start-revision "HEAD")
-    (let ((reads 0))
-      (cl-letf* ((orig (symbol-function 'git-gutter--read-revision-info))
-                 ((symbol-function 'git-gutter--read-revision-info)
-                  (lambda (rev) (cl-incf reads) (funcall orig rev))))
-        (git-gutter--hunk-header)
-        (git-gutter--hunk-header)
-        (should (= reads 1))
+(ert-deftest git-gutter:hunk-commits-hunk-appear ()
+  "The overlay of `git-gutter-hunk-appear-mode' shows the commits when git answers."
+  (git-gutter-test:with-history
+    (let ((git-gutter:hunk-appear-delay 0))
+      (git-gutter-hunk-appear-mode 1)
+      (goto-char (point-min))
+      (forward-line 1)
+      (git-gutter--hunk-appear-post-command)
+      (should (string-prefix-p "…\n" (overlay-get git-gutter--hunk-appear-overlay
+                                                 'after-string)))
+      (git-gutter-test:hunk-lines (car git-gutter:diffinfos))
+      (should (string-match-p "\\`[0-9a-f]\\{7\\} bob .*\n[0-9a-f]\\{7\\} alice "
+                              (overlay-get git-gutter--hunk-appear-overlay
+                                           'after-string)))
+      (git-gutter-hunk-appear-mode -1))))
+
+(ert-deftest git-gutter:hunk-commits-cache ()
+  "git runs once per hunk, and again after a full update."
+  (git-gutter-test:with-history
+    (let ((runs 0)
+          (hunk (car git-gutter:diffinfos)))
+      (cl-letf* ((orig (symbol-function 'git-gutter--find-hunk-commits))
+                 ((symbol-function 'git-gutter--find-hunk-commits)
+                  (lambda (h) (cl-incf runs) (funcall orig h))))
+        (git-gutter-test:hunk-lines hunk)
+        (git-gutter-test:hunk-lines hunk)
+        (should (= runs 1))
         (git-gutter)
-        (git-gutter--hunk-header)
-        (should (= reads 2))
+        (git-gutter-test:hunk-lines hunk)
+        (should (= runs 2))
         (with-timeout (10 (error "git-gutter did not finish"))
           (while (get-buffer (git-gutter:diff-process-buffer (git-gutter:base-file)))
             (accept-process-output nil 0.1)))))))
-
-(ert-deftest git-gutter:hunk-header-jj ()
-  "jj gives the same fields as git."
-  (git-gutter-test:require-jj)
-  (git-gutter-test:with-jj-repo
-    (git-gutter-test:write-lines "f.txt" '("1"))
-    (git-gutter-test:jj "commit" "-m" "init")
-    (with-temp-buffer
-      (setq-local git-gutter:vcs-type 'jj)
-      (setq git-gutter:start-revision "@-")
-      (setq-local git-gutter:hunk-header "%h|%s|%a|%e|%d")
-      (should (equal (git-gutter--hunk-header)
-                     (format "%s|init|test|test@example.com|%s"
-                             (git-gutter-test:jj "log" "--no-graph" "-r" "@-"
-                                                 "-T" "commit_id.short()")
-                             (format-time-string "%Y-%m-%d")))))))
 
 ;;; test-git-gutter.el end here

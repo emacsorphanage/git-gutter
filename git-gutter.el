@@ -224,14 +224,6 @@ you edit.  A new value takes effect at once, also when set with
   :type 'boolean
   :group 'git-gutter)
 
-(defcustom git-gutter:popup-clear-outside-hunk t
-  "If non-nil, empty the popup buffer when point moves off every hunk.
-Its header line then says how to show a hunk.  If nil, the popup buffer
-keeps the last hunk it showed.  Either way its window stays open.  See
-`git-gutter:popup-hunk'."
-  :type 'boolean
-  :group 'git-gutter)
-
 (defcustom git-gutter:hunk-header "%h %s (%a, %d)"
   "How a hunk shows the commits that made it, or nil.
 While `git-gutter:start-revision' is set, a hunk lists the commits
@@ -1725,17 +1717,22 @@ is on another line.")
             git-gutter--popup-content (git-gutter-hunk-content diffinfo))
       (current-buffer))))
 
-(defconst git-gutter--popup-hint "Move point to a hunk to show its diff"
-  "Header line of the popup buffer when it shows no hunk.")
+(defconst git-gutter--popup-hint "# Move point to a hunk to show its diff"
+  "Text of the popup buffer when it shows no hunk.
+`diff-mode' shows a line that starts with # as a comment.")
 
 (defun git-gutter--clear-popup-buffer ()
-  "Erase the popup buffer, and show `git-gutter--popup-hint' in its header line.
+  "Show only `git-gutter--popup-hint' in the popup buffer.
 Return the popup buffer."
   (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
-    (let ((inhibit-read-only t))
-      (erase-buffer))
-    (setq header-line-format git-gutter--popup-hint
-          buffer-read-only t)
+    (view-mode -1)
+    (setq buffer-read-only nil)
+    (erase-buffer)
+    (insert git-gutter--popup-hint "\n")
+    (goto-char (point-min))
+    (diff-mode)
+    (setq header-line-format nil)
+    (view-mode +1)
     (setq git-gutter--popup-content nil)
     (current-buffer)))
 
@@ -1745,9 +1742,7 @@ Return the popup buffer."
 removes itself when no window shows the popup buffer.  It does nothing
 outside the buffer whose hunk the popup buffer shows, or when point is
 on the same line as after the previous command.  When point is on no
-hunk, the popup buffer is emptied if
-`git-gutter:popup-clear-outside-hunk' is non-nil, and keeps its hunk
-otherwise."
+hunk, the popup buffer shows only `git-gutter--popup-hint'."
   (let ((popup (get-buffer git-gutter:popup-buffer)))
     (cond
      ((not (and popup (get-buffer-window popup t)))
@@ -1760,8 +1755,7 @@ otherwise."
           (let ((hunk (git-gutter--hunk-at-point git-gutter:diffinfos)))
             (cond
              ((null hunk)
-              (when (and git-gutter:popup-clear-outside-hunk
-                         git-gutter--popup-content)
+              (when git-gutter--popup-content
                 (git-gutter--clear-popup-buffer)))
              ((not (equal (git-gutter-hunk-content hunk)
                           git-gutter--popup-content))
@@ -1771,10 +1765,8 @@ otherwise."
   "Popup current diff hunk.
 While a window shows the popup buffer, it follows point: when point
 moves onto another hunk, the popup buffer shows that hunk.  When point
-is on no hunk, the window shows the popup buffer anyway, as following
-leaves it when point moves off every hunk: empty, with a hint in its
-header line, unless `git-gutter:popup-clear-outside-hunk' is nil and
-it shows a hunk of the current buffer.
+is on no hunk, the window shows the popup buffer anyway, with only a
+hint, as following leaves it when point moves off every hunk.
 
 DIFFINFO is the hunk to show; nil means the hunk at point."
   (interactive)
@@ -1783,11 +1775,7 @@ DIFFINFO is the hunk to show; nil means the hunk at point."
       (display-buffer
        (if hunk
            (git-gutter:update-popuped-buffer hunk)
-         (prog1 (if (and (not git-gutter:popup-clear-outside-hunk)
-                         (eq git-gutter--popup-source (current-buffer))
-                         (get-buffer git-gutter:popup-buffer))
-                    (get-buffer git-gutter:popup-buffer)
-                  (git-gutter--clear-popup-buffer))
+         (prog1 (git-gutter--clear-popup-buffer)
            (setq git-gutter--popup-source (current-buffer))))))
     (setq git-gutter--popup-last-line nil)
     (add-hook 'post-command-hook #'git-gutter--popup-follow)))

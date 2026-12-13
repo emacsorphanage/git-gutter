@@ -29,14 +29,17 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ### Changed
 
-- `git-gutter:popup-clear-outside-hunk` defaults to `t`: when point
-  moves off every hunk, the popup is emptied, and its header line says
-  "Move point to a hunk to show its diff".
+- When point moves off every hunk, the hunk popup shows only the line
+  "# Move point to a hunk to show its diff", instead of the last hunk it
+  showed.
 - `git-gutter:popup-hunk` shows the popup window also when point is on
-  no hunk, instead of signaling "Here is not changed!!"; the popup then
-  shows the hunk that point moves onto. It is empty, with the hint in
-  its header line, unless `git-gutter:popup-clear-outside-hunk` is nil
-  and it shows a hunk of the current buffer.
+  no hunk, with that line, instead of signaling "Here is not changed!!";
+  the popup then shows the hunk that point moves onto.
+
+### Removed
+
+- `git-gutter:popup-clear-outside-hunk`, added in 0.95.0: the popup no
+  longer keeps the last hunk when point moves off every hunk.
 
 ## [0.95.0] - 2026-12-13
 

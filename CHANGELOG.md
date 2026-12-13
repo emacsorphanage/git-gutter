@@ -21,9 +21,9 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `git-gutter:popup-clear-outside-hunk` empties it instead.
 - `git-gutter-hunk-appear-mode` (and `global-git-gutter-hunk-appear-mode`)
   shows the hunk at point in the buffer, as
-  `git-gutter:popup-hunk-inline-at-point` shows it, after
-  `git-gutter:hunk-appear-delay` seconds of idle time (default 0.5; 0
-  shows it at once). The hunk disappears when point leaves it or the
+  `git-gutter:popup-hunk-inline-at-point` shows it, as soon as point
+  moves onto it, or after `git-gutter:hunk-appear-delay` seconds of
+  idle time (default 0). The hunk disappears when point leaves it or the
   buffer is edited.
 
 ### Fixed

@@ -225,9 +225,11 @@ window stays open.  See `git-gutter:popup-hunk'."
   :type 'boolean
   :group 'git-gutter)
 
-(defcustom git-gutter:hunk-appear-delay 0.5
+(defcustom git-gutter:hunk-appear-delay 0
   "Seconds of idle time before `git-gutter-hunk-appear-mode' shows a hunk.
-With 0, the hunk appears as soon as point moves onto it."
+With 0, the hunk appears as soon as point moves onto it.  With more,
+moving through the file with `next-line' does not show every hunk that
+point passes."
   :type 'number
   :group 'git-gutter)
 

@@ -158,8 +158,8 @@ The hunk disappears at the next key press.
 
 Minor mode that shows the hunk at point as
 `git-gutter:popup-hunk-inline-at-point` does, without a key press: the
-hunk appears above its first line after `git-gutter:hunk-appear-delay`
-seconds of idle time (default 0.5; set it to 0 to show the hunk at once),
+hunk appears above its first line as soon as point moves onto it, or
+after `git-gutter:hunk-appear-delay` seconds of idle time (default 0),
 and disappears when point leaves it or the buffer is edited.
 `global-git-gutter-hunk-appear-mode` turns it on in every file buffer.
 

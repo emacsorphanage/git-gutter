@@ -145,10 +145,11 @@ Popup current diff hunk(alias `git-gutter:popup-diff`)
 
 While a window shows the popup buffer, it follows point: when point
 moves onto another hunk, the popup buffer shows that hunk. When point is
-on no hunk, the popup buffer keeps the last hunk it showed; set
-`git-gutter:popup-clear-outside-hunk` to `t` to empty it instead.
-Closing the popup window stops the following. When point is on no hunk,
-`git-gutter:popup-hunk` opens the popup window anyway.
+on no hunk, the popup buffer is empty, and its header line says "Move
+point to a hunk to show its diff"; set
+`git-gutter:popup-clear-outside-hunk` to `nil` to keep the last hunk it
+showed instead. Closing the popup window stops the following. When point
+is on no hunk, `git-gutter:popup-hunk` opens the popup window anyway.
 
 #### `git-gutter:popup-hunk-inline-at-point`
 

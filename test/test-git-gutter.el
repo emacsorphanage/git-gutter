@@ -1649,47 +1649,64 @@ showing hunk A in a window."
         (should (= calls 1))))))
 
 (ert-deftest git-gutter:popup-keeps-hunk-outside-hunk ()
-  "Off every hunk, or in another buffer, the popup buffer keeps its hunk."
+  "Off every hunk, or in another buffer, the popup buffer keeps its hunk.
+Off every hunk only if `git-gutter:popup-clear-outside-hunk' is nil."
+  (git-gutter-test:with-popup
+    (let ((git-gutter:popup-clear-outside-hunk nil))
+      (git-gutter-test:goto-line 4)
+      (git-gutter--popup-follow)
+      (should (equal (git-gutter-test:popup-text) "A\n"))
+      (let ((source (current-buffer)))
+        (with-temp-buffer
+          (insert "x\ny\n")
+          (setq-local git-gutter:diffinfos
+                      (list (git-gutter-test:content-hunk 'added 1 2 "D")))
+          (set-window-buffer nil (current-buffer))
+          (git-gutter--popup-follow)
+          (should (equal (git-gutter-test:popup-text) "A\n"))
+          (set-window-buffer nil source))))))
+
+(defun git-gutter-test:popup-header ()
+  (buffer-local-value 'header-line-format (get-buffer git-gutter:popup-buffer)))
+
+(ert-deftest git-gutter:popup-clear-outside-hunk ()
+  "By default, off every hunk the popup buffer is empty, its header line
+shows the hint, and its window stays."
   (git-gutter-test:with-popup
     (git-gutter-test:goto-line 4)
     (git-gutter--popup-follow)
+    (should (equal (git-gutter-test:popup-text) ""))
+    (should (equal (git-gutter-test:popup-header) git-gutter--popup-hint))
+    (should (get-buffer-window git-gutter:popup-buffer))
+    (git-gutter-test:goto-line 2)
+    (git-gutter--popup-follow)
     (should (equal (git-gutter-test:popup-text) "A\n"))
-    (let ((source (current-buffer)))
-      (with-temp-buffer
-        (insert "x\ny\n")
-        (setq-local git-gutter:diffinfos
-                    (list (git-gutter-test:content-hunk 'added 1 2 "D")))
-        (set-window-buffer nil (current-buffer))
-        (git-gutter--popup-follow)
-        (should (equal (git-gutter-test:popup-text) "A\n"))
-        (set-window-buffer nil source)))))
-
-(ert-deftest git-gutter:popup-clear-outside-hunk ()
-  "With `git-gutter:popup-clear-outside-hunk', off every hunk the popup
-buffer is empty and its window stays."
-  (git-gutter-test:with-popup
-    (let ((git-gutter:popup-clear-outside-hunk t))
-      (git-gutter-test:goto-line 4)
-      (git-gutter--popup-follow)
-      (should (equal (git-gutter-test:popup-text) ""))
-      (should (get-buffer-window git-gutter:popup-buffer))
-      (git-gutter-test:goto-line 2)
-      (git-gutter--popup-follow)
-      (should (equal (git-gutter-test:popup-text) "A\n")))))
+    (should-not (git-gutter-test:popup-header))))
 
 (ert-deftest git-gutter:popup-hunk-off-every-hunk ()
-  "Off every hunk, `git-gutter:popup-hunk' shows the popup window anyway."
+  "Off every hunk, `git-gutter:popup-hunk' shows the empty popup window."
   (git-gutter-test:with-popup
     (delete-window (get-buffer-window git-gutter:popup-buffer))
     (git-gutter-test:goto-line 4)
     (git-gutter:popup-hunk)
     (should (get-buffer-window git-gutter:popup-buffer))
     (should (memq #'git-gutter--popup-follow post-command-hook))
-    ;; It keeps the hunk of this buffer.
-    (should (equal (git-gutter-test:popup-text) "A\n"))
+    (should (equal (git-gutter-test:popup-text) ""))
+    (should (equal (git-gutter-test:popup-header) git-gutter--popup-hint))
     (git-gutter-test:goto-line 8)
     (git-gutter--popup-follow)
     (should (equal (git-gutter-test:popup-text) "C\n"))))
+
+(ert-deftest git-gutter:popup-hunk-off-every-hunk-keep ()
+  "With `git-gutter:popup-clear-outside-hunk' nil, `git-gutter:popup-hunk'
+off every hunk keeps the hunk of the current buffer."
+  (git-gutter-test:with-popup
+    (let ((git-gutter:popup-clear-outside-hunk nil))
+      (delete-window (get-buffer-window git-gutter:popup-buffer))
+      (git-gutter-test:goto-line 4)
+      (git-gutter:popup-hunk)
+      (should (get-buffer-window git-gutter:popup-buffer))
+      (should (equal (git-gutter-test:popup-text) "A\n")))))
 
 (ert-deftest git-gutter:popup-hunk-off-every-hunk-other-buffer ()
   "Off every hunk, the popup buffer is emptied if its hunk is from another buffer."
@@ -1700,11 +1717,11 @@ buffer is empty and its window stays."
         (set-window-buffer nil (current-buffer))
         (with-current-buffer git-gutter:popup-buffer
           (setq header-line-format "old header"))
-        (git-gutter:popup-hunk)
+        (let ((git-gutter:popup-clear-outside-hunk nil))
+          (git-gutter:popup-hunk))
         (should (get-buffer-window git-gutter:popup-buffer))
         (should (equal (git-gutter-test:popup-text) ""))
-        (should-not (buffer-local-value 'header-line-format
-                                        (get-buffer git-gutter:popup-buffer)))
+        (should (equal (git-gutter-test:popup-header) git-gutter--popup-hint))
         (should (eq git-gutter--popup-source (current-buffer)))
         (set-window-buffer nil source)))))
 

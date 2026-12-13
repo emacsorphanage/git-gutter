@@ -23,6 +23,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'subr-x)                       ; `string-trim' on Emacs 27
 (require 'vc)
 (require 'git-gutter)
 

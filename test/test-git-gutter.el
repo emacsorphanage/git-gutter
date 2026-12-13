@@ -1763,6 +1763,24 @@ BODY starts with point on line 1."
     (should (equal (substring-no-properties text) "@@ -1 +1 @@\n-a\n+b\n"))
     (should (get-text-property (string-match "-a" text) 'face text))))
 
+(ert-deftest git-gutter:inline-hunk-string-refined ()
+  "The words that changed within a line have the faces of `diff-refine'."
+  (skip-unless (bound-and-true-p diff-refine))
+  (let* ((case-fold-search nil)
+         (text (git-gutter--inline-hunk-string
+                (git-gutter-test:content-hunk
+                 'modified 1 1 "@@ -1 +1 @@\n-one two three\n+one TWO three")))
+         (faces (lambda (pos)
+                  (let ((face (get-text-property pos 'face text)))
+                    (if (listp face) face (list face))))))
+    (should (memq 'diff-refine-removed
+                  (funcall faces (string-match "two" text))))
+    (should (memq 'diff-refine-added
+                  (funcall faces (string-match "TWO" text))))
+    (should-not (memq 'diff-refine-added
+                      (funcall faces (string-match "three" text
+                                                   (string-match "TWO" text)))))))
+
 (ert-deftest git-gutter:hunk-appear-follows-point ()
   "The hunk appears at its first line while point is in it."
   (git-gutter-test:with-hunk-appear

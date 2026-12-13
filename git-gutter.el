@@ -1780,15 +1780,29 @@ DIFFINFO is the hunk to show; nil means the hunk at point."
     (setq git-gutter--popup-last-line nil)
     (add-hook 'post-command-hook #'git-gutter--popup-follow)))
 
+(declare-function diff-refine-hunk "diff-mode")
+
 (defun git-gutter--inline-hunk-string (diffinfo)
   "The hunk DIFFINFO as a string, with the faces of `diff-mode'.
-The lines of `git-gutter:hunk-header' come first."
+The words that changed within a line have the faces of `diff-refine', as
+in the popup buffer.  The lines of `git-gutter:hunk-header' come first."
   (let ((header (git-gutter--hunk-header-lines diffinfo)))
     (with-temp-buffer
       (insert (git-gutter-hunk-content diffinfo) "\n")
       (diff-mode)
       ;; Force-fontify the invisible temp buffer
       (font-lock-ensure)
+      ;; Without `font-lock-mode', which a temporary buffer does not
+      ;; have, `font-lock-ensure' does not refine the hunk.
+      (when (bound-and-true-p diff-refine)
+        (goto-char (point-min))
+        (diff-refine-hunk))
+      ;; `diff-mode' shows the changed words with overlays; a string keeps
+      ;; only text properties.
+      (dolist (ov (overlays-in (point-min) (point-max)))
+        (when (overlay-get ov 'face)
+          (add-face-text-property (overlay-start ov) (overlay-end ov)
+                                  (overlay-get ov 'face))))
       (concat (mapconcat (lambda (line)
                            (propertize (concat line "\n")
                                        'face 'git-gutter:hunk-header))

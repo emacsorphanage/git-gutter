@@ -19,6 +19,12 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `git-gutter:previous-hunk` changed it. When point is on no hunk, the
   popup keeps the last hunk it showed; the new option
   `git-gutter:popup-clear-outside-hunk` empties it instead.
+- `git-gutter-hunk-appear-mode` (and `global-git-gutter-hunk-appear-mode`)
+  shows the hunk at point in the buffer, as
+  `git-gutter:popup-hunk-inline-at-point` shows it, after
+  `git-gutter:hunk-appear-delay` seconds of idle time (default 0.5; 0
+  shows it at once). The hunk disappears when point leaves it or the
+  buffer is edited.
 
 ### Fixed
 

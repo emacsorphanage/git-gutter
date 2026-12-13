@@ -40,6 +40,7 @@
 
 ;; Defined by `define-minor-mode' below; declared here for the byte compiler.
 (defvar git-gutter-mode)
+(defvar git-gutter-hunk-appear-mode)
 
 (defcustom git-gutter:window-width nil
   "Character width of gutter window.  Emacs mistakes width of some characters.
@@ -222,6 +223,12 @@ you edit.  A new value takes effect at once, also when set with
 If nil, the popup buffer keeps the last hunk it showed.  Either way its
 window stays open.  See `git-gutter:popup-hunk'."
   :type 'boolean
+  :group 'git-gutter)
+
+(defcustom git-gutter:hunk-appear-delay 0.5
+  "Seconds of idle time before `git-gutter-hunk-appear-mode' shows a hunk.
+With 0, the hunk appears as soon as point moves onto it."
+  :type 'number
   :group 'git-gutter)
 
 (defcustom git-gutter:display-p t
@@ -1139,7 +1146,9 @@ still show the right sign, and delete the others."
     (widen)
     (when git-gutter:clear-function
       (funcall git-gutter:clear-function)))
-  (git-gutter--reset-state))
+  (git-gutter--reset-state)
+  (when git-gutter-hunk-appear-mode
+    (git-gutter--hunk-appear-refresh)))
 
 (defun git-gutter:update-diffinfo (diffinfos)
   (save-restriction
@@ -1153,7 +1162,9 @@ still show the right sign, and delete the others."
       (git-gutter:clear-gutter))
     (setq git-gutter:diffinfos diffinfos)
     (when (and git-gutter:display-p git-gutter:view-diff-function)
-      (funcall git-gutter:view-diff-function diffinfos))))
+      (funcall git-gutter:view-diff-function diffinfos)))
+  (when git-gutter-hunk-appear-mode
+    (git-gutter--hunk-appear-refresh)))
 
 (defun git-gutter:search-near-diff-index (diffinfos is-reverse)
   (cl-loop with current-line = (line-number-at-pos)
@@ -1388,17 +1399,135 @@ moves onto another hunk, the popup buffer shows that hunk."
       (display-buffer (git-gutter:update-popuped-buffer it)))
     (add-hook 'post-command-hook #'git-gutter--popup-follow)))
 
+(defun git-gutter--inline-hunk-string (diffinfo)
+  "The hunk DIFFINFO as a string, with the faces of `diff-mode'."
+  (with-temp-buffer
+    (insert (git-gutter-hunk-content diffinfo) "\n")
+    (diff-mode)
+    ;; Force-fontify the invisible temp buffer
+    (font-lock-ensure)
+    (buffer-string)))
+
 (defun git-gutter:popup-hunk-inline-at-point ()
   "Show hunk by temporarily expanding it at point"
   (interactive)
   (when-let* ((diffinfo (git-gutter:search-here-diffinfo git-gutter:diffinfos)))
-    (let ((diff (with-temp-buffer
-                  (insert (git-gutter-hunk-content diffinfo) "\n")
-                  (diff-mode)
-                  ;; Force-fontify the invisible temp buffer
-                  (font-lock-ensure)
-                  (buffer-string))))
-      (momentary-string-display diff (line-beginning-position)))))
+    (momentary-string-display (git-gutter--inline-hunk-string diffinfo)
+                              (line-beginning-position))))
+
+(defvar-local git-gutter--hunk-appear-overlay nil
+  "The overlay that shows a hunk in `git-gutter-hunk-appear-mode', or nil.")
+(defvar-local git-gutter--hunk-appear-shown nil
+  "Cons (START-LINE . CONTENT) of the hunk the overlay shows, or nil.")
+(defvar-local git-gutter--hunk-appear-line nil
+  "Start of the line of point after the previous command, or nil.
+`git-gutter--hunk-appear-post-command' looks for the hunk at point only
+when point is on another line.")
+(defvar git-gutter--hunk-appear-timer nil
+  "Idle timer that shows the hunk at point, or nil.")
+
+(defun git-gutter--hunk-appear-key (hunk)
+  (cons (git-gutter-hunk-start-line hunk) (git-gutter-hunk-content hunk)))
+
+(defun git-gutter--hunk-appear-hide ()
+  "Delete the overlay that shows a hunk in the current buffer."
+  (when git-gutter--hunk-appear-overlay
+    (delete-overlay git-gutter--hunk-appear-overlay)
+    (setq git-gutter--hunk-appear-overlay nil
+          git-gutter--hunk-appear-shown nil)))
+
+(defun git-gutter--hunk-appear-cancel-timer ()
+  (when git-gutter--hunk-appear-timer
+    (cancel-timer git-gutter--hunk-appear-timer)
+    (setq git-gutter--hunk-appear-timer nil)))
+
+(defun git-gutter--hunk-appear-show ()
+  "Show the hunk at point above its first line, or hide it off every hunk.
+The overlay shows what `git-gutter:popup-hunk-inline-at-point' shows."
+  (let ((hunk (git-gutter--hunk-at-point git-gutter:diffinfos)))
+    (cond
+     ((null hunk)
+      (git-gutter--hunk-appear-hide))
+     ((not (equal (git-gutter--hunk-appear-key hunk)
+                  git-gutter--hunk-appear-shown))
+      (git-gutter--hunk-appear-hide)
+      (let ((pos (save-restriction
+                   (widen)
+                   (git-gutter:line-point (git-gutter-hunk-start-line hunk)))))
+        (setq git-gutter--hunk-appear-overlay (make-overlay pos pos)
+              git-gutter--hunk-appear-shown (git-gutter--hunk-appear-key hunk))
+        (overlay-put git-gutter--hunk-appear-overlay 'after-string
+                     (git-gutter--inline-hunk-string hunk)))))))
+
+(defun git-gutter--hunk-appear-timer-function (buffer)
+  (setq git-gutter--hunk-appear-timer nil)
+  (when (and (eq buffer (window-buffer (selected-window)))
+             (buffer-local-value 'git-gutter-hunk-appear-mode buffer))
+    (with-current-buffer buffer
+      (git-gutter--hunk-appear-show))))
+
+(defun git-gutter--hunk-appear-post-command ()
+  "Show the hunk at point, after `git-gutter:hunk-appear-delay'.
+Does nothing while point stays on the same line."
+  (let ((line (line-beginning-position)))
+    (unless (eql line git-gutter--hunk-appear-line)
+      (setq git-gutter--hunk-appear-line line)
+      (git-gutter--hunk-appear-cancel-timer)
+      (let ((hunk (and git-gutter:diffinfos
+                       (git-gutter--hunk-at-point git-gutter:diffinfos))))
+        (cond
+         ((null hunk)
+          (git-gutter--hunk-appear-hide))
+         ((equal (git-gutter--hunk-appear-key hunk)
+                 git-gutter--hunk-appear-shown))
+         ((not (and (numberp git-gutter:hunk-appear-delay)
+                    (> git-gutter:hunk-appear-delay 0)))
+          (git-gutter--hunk-appear-show))
+         (t
+          (git-gutter--hunk-appear-hide)
+          (setq git-gutter--hunk-appear-timer
+                (run-with-idle-timer git-gutter:hunk-appear-delay nil
+                                     #'git-gutter--hunk-appear-timer-function
+                                     (current-buffer)))))))))
+
+(defun git-gutter--hunk-appear-after-change (&rest _)
+  "Hide the hunk while the buffer is edited.
+The next command looks for the hunk at point again."
+  (git-gutter--hunk-appear-hide)
+  (setq git-gutter--hunk-appear-line nil))
+
+(defun git-gutter--hunk-appear-refresh ()
+  "Show the hunk at point again after an update, if a hunk is shown."
+  (when git-gutter--hunk-appear-overlay
+    (git-gutter--hunk-appear-show)))
+
+;;;###autoload
+(define-minor-mode git-gutter-hunk-appear-mode
+  "Show the hunk at point in the buffer, above the hunk's first line.
+The hunk appears after `git-gutter:hunk-appear-delay' seconds of idle
+time, as `git-gutter:popup-hunk-inline-at-point' shows it, and
+disappears when point leaves it or the buffer is edited."
+  :init-value nil
+  :global     nil
+  (git-gutter--hunk-appear-hide)
+  (setq git-gutter--hunk-appear-line nil)
+  (if git-gutter-hunk-appear-mode
+      (progn
+        (add-hook 'post-command-hook #'git-gutter--hunk-appear-post-command nil t)
+        (add-hook 'after-change-functions
+                  #'git-gutter--hunk-appear-after-change nil t))
+    (remove-hook 'post-command-hook #'git-gutter--hunk-appear-post-command t)
+    (remove-hook 'after-change-functions
+                 #'git-gutter--hunk-appear-after-change t)))
+
+(defun git-gutter--hunk-appear-turn-on ()
+  (when (and (buffer-file-name)
+             (not (memq major-mode git-gutter:disabled-modes)))
+    (git-gutter-hunk-appear-mode +1)))
+
+;;;###autoload
+(define-globalized-minor-mode global-git-gutter-hunk-appear-mode
+  git-gutter-hunk-appear-mode git-gutter--hunk-appear-turn-on)
 
 (defun git-gutter:next-hunk (arg)
   "Move to next diff hunk"

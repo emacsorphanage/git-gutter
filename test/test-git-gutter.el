@@ -1686,4 +1686,106 @@ buffer is empty and its window stays."
     (should-not (memq #'git-gutter--popup-follow post-command-hook))
     (should (equal (git-gutter-test:popup-text) "A\n"))))
 
+;; `git-gutter-hunk-appear-mode' shows the hunk at point in the buffer.
+
+(defmacro git-gutter-test:with-hunk-appear (&rest body)
+  "Run BODY in a shown buffer with lines 1..10, three hunks and the mode on.
+The hunks are lines 2-3 (\"A\"), line 5 (\"B\") and line 8 (\"A\").
+BODY starts with point on line 1."
+  (declare (indent 0))
+  `(let ((git-gutter:hunk-appear-delay 0)
+         (git-gutter--hunk-appear-timer nil))
+     (git-gutter-test:with-lines
+       (set-window-buffer nil (current-buffer))
+       (setq-local git-gutter:diffinfos
+                   (list (git-gutter-test:content-hunk 'modified 2 3 "A")
+                         (git-gutter-test:content-hunk 'deleted 5 5 "B")
+                         (git-gutter-test:content-hunk 'added 8 8 "A")))
+       (git-gutter-hunk-appear-mode 1)
+       (goto-char (point-min))
+       (unwind-protect
+           (progn ,@body)
+         (git-gutter--hunk-appear-cancel-timer)))))
+
+(defun git-gutter-test:hunk-appear-state ()
+  "(LINE TEXT) of the overlay that shows a hunk, or nil."
+  (let ((ov git-gutter--hunk-appear-overlay))
+    (when ov
+      (list (line-number-at-pos (overlay-start ov))
+            (substring-no-properties (overlay-get ov 'after-string))))))
+
+(defun git-gutter-test:hunk-appear-move (line)
+  (git-gutter-test:goto-line line)
+  (git-gutter--hunk-appear-post-command))
+
+(ert-deftest git-gutter:inline-hunk-string ()
+  "The hunk in the faces of `diff-mode'."
+  (let ((text (git-gutter--inline-hunk-string
+               (git-gutter-test:content-hunk 'modified 1 1 "@@ -1 +1 @@\n-a\n+b"))))
+    (should (equal (substring-no-properties text) "@@ -1 +1 @@\n-a\n+b\n"))
+    (should (get-text-property (string-match "-a" text) 'face text))))
+
+(ert-deftest git-gutter:hunk-appear-follows-point ()
+  "The hunk appears at its first line while point is in it."
+  (git-gutter-test:with-hunk-appear
+    (git-gutter--hunk-appear-post-command)
+    (should-not (git-gutter-test:hunk-appear-state))
+    (git-gutter-test:hunk-appear-move 3)
+    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))
+    (let ((ov git-gutter--hunk-appear-overlay))
+      (git-gutter-test:hunk-appear-move 2)
+      (should (eq git-gutter--hunk-appear-overlay ov)))
+    (git-gutter-test:hunk-appear-move 5)
+    (should (equal (git-gutter-test:hunk-appear-state) '(5 "B\n")))
+    ;; Same content, another hunk: the overlay moves.
+    (git-gutter-test:hunk-appear-move 8)
+    (should (equal (git-gutter-test:hunk-appear-state) '(8 "A\n")))
+    (git-gutter-test:hunk-appear-move 10)
+    (should-not (git-gutter-test:hunk-appear-state))
+    (should-not (overlays-in (point-min) (point-max)))))
+
+(ert-deftest git-gutter:hunk-appear-delay ()
+  "With a delay, the idle timer shows the hunk."
+  (git-gutter-test:with-hunk-appear
+    (let ((git-gutter:hunk-appear-delay 0.5))
+      (git-gutter-test:hunk-appear-move 2)
+      (should-not (git-gutter-test:hunk-appear-state))
+      (should (timerp git-gutter--hunk-appear-timer))
+      (git-gutter--hunk-appear-timer-function (current-buffer))
+      (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))
+      ;; Off every hunk before the timer fires: no timer, no hunk.
+      (git-gutter-test:hunk-appear-move 5)
+      (git-gutter-test:hunk-appear-move 10)
+      (should-not git-gutter--hunk-appear-timer)
+      (should-not (git-gutter-test:hunk-appear-state)))))
+
+(ert-deftest git-gutter:hunk-appear-hidden-while-editing ()
+  "An edit hides the hunk; the next command shows it again."
+  (git-gutter-test:with-hunk-appear
+    (git-gutter-test:hunk-appear-move 2)
+    (should (git-gutter-test:hunk-appear-state))
+    (insert "x")
+    (should-not (git-gutter-test:hunk-appear-state))
+    (git-gutter--hunk-appear-post-command)
+    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A\n")))))
+
+(ert-deftest git-gutter:hunk-appear-update ()
+  "An update shows the new hunk at point, and clearing the gutter hides it."
+  (git-gutter-test:with-hunk-appear
+    (git-gutter-test:hunk-appear-move 2)
+    (git-gutter:update-diffinfo
+     (list (git-gutter-test:content-hunk 'modified 2 3 "A2")))
+    (should (equal (git-gutter-test:hunk-appear-state) '(2 "A2\n")))
+    (git-gutter:clear-gutter)
+    (should-not (git-gutter-test:hunk-appear-state))))
+
+(ert-deftest git-gutter:hunk-appear-mode-off ()
+  "Turning the mode off removes the hunk and the hooks."
+  (git-gutter-test:with-hunk-appear
+    (git-gutter-test:hunk-appear-move 2)
+    (git-gutter-hunk-appear-mode -1)
+    (should-not (git-gutter-test:hunk-appear-state))
+    (should-not (overlays-in (point-min) (point-max)))
+    (should-not (memq #'git-gutter--hunk-appear-post-command post-command-hook))))
+
 ;;; test-git-gutter.el end here

@@ -154,6 +154,15 @@ Closing the popup window stops the following.
 Show the current hunk above the current line, in the buffer itself.
 The hunk disappears at the next key press.
 
+#### `git-gutter-hunk-appear-mode`
+
+Minor mode that shows the hunk at point as
+`git-gutter:popup-hunk-inline-at-point` does, without a key press: the
+hunk appears above its first line after `git-gutter:hunk-appear-delay`
+seconds of idle time (default 0.5; set it to 0 to show the hunk at once),
+and disappears when point leaves it or the buffer is edited.
+`global-git-gutter-hunk-appear-mode` turns it on in every file buffer.
+
 #### `git-gutter:stage-hunk`
 
 Stage current hunk. You can use this command like `git add -p`.

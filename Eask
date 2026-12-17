@@ -1,7 +1,7 @@
 ;; -*- mode: eask; lexical-binding: t -*-
 
 (package "git-gutter"
-         "0.96.0"
+         "0.96.1"
          "Port of Sublime Text plugin GitGutter")
 
 (package-file "git-gutter.el")

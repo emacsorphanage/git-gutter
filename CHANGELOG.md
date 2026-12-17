@@ -11,6 +11,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+## [0.96.1] - 2026-12-17
+
 ### Fixed
 
 - The hunk popup no longer flickers when point moves onto another hunk.
@@ -334,7 +336,8 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
   `when-let`, obsolete since Emacs 31.1
   ([#236](https://github.com/emacsorphanage/git-gutter/pull/236)).
 
-[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.96.0...HEAD
+[Unreleased]: https://github.com/alberti42/fork-git-gutter/compare/0.96.1...HEAD
+[0.96.1]: https://github.com/alberti42/fork-git-gutter/compare/0.96.0...0.96.1
 [0.96.0]: https://github.com/alberti42/fork-git-gutter/compare/0.95.0...0.96.0
 [0.95.0]: https://github.com/alberti42/fork-git-gutter/compare/0.94.6...0.95.0
 [0.94.6]: https://github.com/alberti42/fork-git-gutter/compare/0.94.5...0.94.6

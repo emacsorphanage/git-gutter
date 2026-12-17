@@ -40,6 +40,13 @@ jobs:
         exclude:
           - os: macos-latest
             emacs-version: 27.2
+          # On macOS, Emacs 28.2 sometimes records a child that exited
+          # normally as killed by a signal (80, which does not exist), and
+          # then git-gutter discards its diff: about 1 suite run in 20
+          # fails with "live update did not finish" or "git-gutter did
+          # not finish".  No other version fails this way.
+          - os: macos-latest
+            emacs-version: 28.2
           # setup-emacs-windows has no build of 31.1 (HTTP 404).
           - os: windows-latest
             emacs-version: 31.1

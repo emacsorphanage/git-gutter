@@ -1635,6 +1635,25 @@ showing hunk A in a window."
     (git-gutter--popup-follow)
     (should (equal (git-gutter-test:popup-text) "C\n"))))
 
+(ert-deftest git-gutter:popup-keeps-diff-mode ()
+  "A redraw of the popup buffer does not turn on `diff-mode' again."
+  (git-gutter-test:with-popup
+    (let* ((runs 0)
+           (count (lambda () (cl-incf runs))))
+      (add-hook 'diff-mode-hook count)
+      (unwind-protect
+          (progn
+            (git-gutter-test:goto-line 6)
+            (git-gutter--popup-follow)
+            (git-gutter-test:goto-line 4)
+            (git-gutter--popup-follow)
+            (should (= runs 0))
+            (should (equal (git-gutter-test:popup-text) git-gutter-test:hint))
+            (with-current-buffer git-gutter:popup-buffer
+              (should buffer-read-only)
+              (should view-mode)))
+        (remove-hook 'diff-mode-hook count)))))
+
 (ert-deftest git-gutter:popup-follow-same-content ()
   "New hunk structs with the same content do not redraw the popup buffer."
   (git-gutter-test:with-popup

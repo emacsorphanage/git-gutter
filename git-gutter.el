@@ -1714,14 +1714,29 @@ hunks only when it changes.")
   (mapconcat #'git-gutter-hunk-content hunks "\n"))
 
 (defun git-gutter--popup-mode ()
-  "Turn on `diff-mode' in the popup buffer, and set its look.
+  "Turn on `diff-mode' and `view-mode' in the popup buffer, and set its look.
 No header line, and no cursor while its window is not selected: the
 popup is a view of the hunk at point in another window, and a hollow
-cursor would hide its first character.  `diff-mode' resets local
-variables, so this runs at each redraw."
-  (diff-mode)
+cursor would hide its first character.  Turn on `diff-mode' only if it
+is off: turning it on again resets local variables and turns the global
+minor modes off and on, which makes the popup window flicker."
+  (unless (derived-mode-p 'diff-mode)
+    (diff-mode))
+  (unless (bound-and-true-p view-mode)
+    (view-mode +1))
   (setq header-line-format nil
         cursor-in-non-selected-windows nil))
+
+(defun git-gutter--fill-popup (insert)
+  "Replace the text of the popup buffer with what INSERT inserts.
+Call INSERT with no arguments in the popup buffer.  Return the buffer."
+  (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (funcall insert))
+    (goto-char (point-min))
+    (git-gutter--popup-mode)
+    (current-buffer)))
 
 (defun git-gutter:update-popuped-buffer (diffinfo)
   "Show the hunk DIFFINFO in the popup buffer, and return the buffer."
@@ -1733,23 +1748,18 @@ The lines of `git-gutter:hunk-header' come first."
   (let ((coding buffer-file-coding-system)
         (source (current-buffer))
         (header (git-gutter--hunks-header-lines hunks)))
-    (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
-      (setq buffer-file-coding-system (coding-system-base coding))
-      (view-mode -1)
-      (setq buffer-read-only nil)
-      (erase-buffer)
-      (dolist (line header)
-        ;; `font-lock-face': `diff-mode' fontifies the buffer.
-        (insert (propertize line 'font-lock-face 'git-gutter:hunk-header) "\n"))
-      (dolist (hunk hunks)
-        (insert (git-gutter-hunk-content hunk) "\n"))
-      (goto-char (point-min))
-      (git-gutter--popup-mode)
-      (view-mode +1)
+    (prog1 (git-gutter--fill-popup
+            (lambda ()
+              (setq buffer-file-coding-system (coding-system-base coding))
+              (dolist (line header)
+                ;; `font-lock-face': `diff-mode' fontifies the buffer.
+                (insert (propertize line 'font-lock-face 'git-gutter:hunk-header)
+                        "\n"))
+              (dolist (hunk hunks)
+                (insert (git-gutter-hunk-content hunk) "\n"))))
       (setq git-gutter--popup-source source
             git-gutter--popup-hunks hunks
-            git-gutter--popup-content (git-gutter--hunks-content hunks))
-      (current-buffer))))
+            git-gutter--popup-content (git-gutter--hunks-content hunks)))))
 
 (defconst git-gutter--popup-hint "# Move point to a hunk to show its diff"
   "Text of the popup buffer when it shows no hunk.
@@ -1758,17 +1768,10 @@ The lines of `git-gutter:hunk-header' come first."
 (defun git-gutter--clear-popup-buffer ()
   "Show only `git-gutter--popup-hint' in the popup buffer.
 Return the popup buffer."
-  (with-current-buffer (get-buffer-create git-gutter:popup-buffer)
-    (view-mode -1)
-    (setq buffer-read-only nil)
-    (erase-buffer)
-    (insert git-gutter--popup-hint "\n")
-    (goto-char (point-min))
-    (git-gutter--popup-mode)
-    (view-mode +1)
+  (prog1 (git-gutter--fill-popup
+          (lambda () (insert git-gutter--popup-hint "\n")))
     (setq git-gutter--popup-hunks nil
-          git-gutter--popup-content nil)
-    (current-buffer)))
+          git-gutter--popup-content nil)))
 
 (defun git-gutter--popup-follow ()
   "Show the hunk at point in the popup buffer.

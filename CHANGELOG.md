@@ -11,6 +11,13 @@ Releases up to 0.90 are described in [Changes](Changes). Releases 0.91 to
 
 ## [Unreleased]
 
+### Fixed
+
+- The hunk popup no longer flickers when point moves onto another hunk.
+  Each redraw turned on `diff-mode` again, which turned the global minor
+  modes (such as `display-line-numbers-mode`) off and on in the popup
+  buffer; now a redraw only replaces the text.
+
 ## [0.96.0] - 2026-12-13
 
 ### Added
